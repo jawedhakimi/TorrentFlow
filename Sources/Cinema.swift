@@ -2,6 +2,10 @@ import SwiftUI
 
 struct Cinema:View {
     let page,query,folder:String
+    let watch:(Transfer)->Void
+    let season:([Transfer])->Void
+    @ViewState private var streaming=false
+    @ViewState private var batch=[Transfer]()
     let choose:(Transfer)->Void
     @AppStorage("watchlist2") private var stored=Data()
     @AppStorage("manifest2") private var manifest=Catalog.standard
@@ -13,6 +17,11 @@ struct Cinema:View {
     @ViewState private var busy=false
     @ViewState private var retry=0
     @ViewState private var settings=false
+    @ViewState private var details:[String:Film]=[:]
+    func enrich(_ f:Film) async {
+        guard f.rating==nil,details[f.id]==nil,f.imdbURL != nil else{return}
+        if let full=try? await Catalog.details(f),full.id==f.id {details[f.id]=full}
+    }
     var saved:[Film] { (try? JSONDecoder().decode([Film].self,from:stored)) ?? [] }
     var list:[Film] {saved.filter{query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)}}
     var hero:Film? { page=="Watchlist" ? list.first : movies.first ?? shows.first }
@@ -38,7 +47,7 @@ struct Cinema:View {
                         VStack(alignment:.leading,spacing:11){
                             Text("SPOTLIGHT").tracking(3).font(.caption.bold()).foregroundStyle(.mint)
                             Text(hero.name).font(.system(size:36,weight:.bold)).lineLimit(2)
-                            Text(hero.summary).font(.subheadline.bold())
+                            Text((details[hero.id] ?? hero).summary).font(.subheadline.bold())
                             Text(hero.description ?? "").lineLimit(3).foregroundStyle(.white.opacity(0.85))
                             HStack{
                                 Button{selected=hero} label:{Label("View details",systemImage:"info.circle.fill")}
@@ -67,12 +76,15 @@ struct Cinema:View {
         }.background(Color(white:0.065)).environment(\.colorScheme,.dark)
         .task(id:page+"|"+query+String(retry)){await load()}
         .sheet(item:$selected,onDismiss:{
-            if let job=pending {pending=nil;choose(job)}
+            if !batch.isEmpty {let jobs=batch;batch=[];season(jobs)}
+            else if let job=pending {pending=nil;if streaming {watch(job)} else {choose(job)}}
         }){ f in
-            SourcePanel(film:f,manifest:manifest,saved:marked(f),bookmark:{toggle(f)}){release,episode in
+            SourcePanel(film:details[f.id] ?? f,manifest:manifest,saved:marked(f),bookmark:{toggle(f)},folder:folder,queue:{jobs in batch=jobs;selected=nil}){release,episode,temporary in
+                streaming=temporary
                 guard let link=release.magnet else{return}
                 var j=Transfer(source:link,folder:folder)
                 j.sequential=true
+                j.film=details[f.id] ?? f
                 j.fileIndex=release.fileIdx.flatMap{$0 < 0 ? nil : $0}
                 j.displayName=f.name+(episode.map{" · "+$0.label} ?? "")+" · "+release.quality
                 j.tag=f.type=="movie" ? "Movies":"TV Shows"
@@ -105,7 +117,11 @@ struct Cinema:View {
                                     }placeholder:{ZStack{Color.gray.opacity(0.2);Image(systemName:"film")}}
                                     .frame(width:146,height:216).clipShape(RoundedRectangle(cornerRadius:11))
                                     Text(f.name).font(.headline).lineLimit(1)
-                                    Text(f.releaseInfo ?? "").foregroundStyle(.secondary).font(.caption)
+                                    HStack(spacing:4){
+                                        Text(f.releaseInfo ?? "").foregroundStyle(.secondary).lineLimit(1)
+                                        Spacer(minLength:0)
+                                        if let rating=(details[f.id] ?? f).rating {Text(rating).foregroundStyle(.yellow).fixedSize()}
+                                    }.font(.caption).task(id:f.id){await enrich(f)}
                                 }.frame(width:146,alignment:.leading).contentShape(Rectangle())
                             }.buttonStyle(.plain).contextMenu{Button(marked(f) ? "Remove from watchlist":"Save to watchlist"){toggle(f)}}
                         }
@@ -133,7 +149,13 @@ struct SourcePanel:View{
     let manifest:String
     @ViewState var saved:Bool
     let bookmark:()->Void
-    let select:(Release,Episode?)->Void
+    let folder:String
+    let queue:([Transfer])->Void
+    let select:(Release,Episode?,Bool)->Void
+    @ViewState private var seasonSheet=false
+    @ViewState private var seasonJobs=[Transfer]()
+    @ViewState private var trailer:URL?
+    var currentEpisode:Episode? {episodes.first{$0.id==episode}}
     @Environment(\.dismiss) var dismiss
     @ViewState private var episodes:[Episode]=[]
     @ViewState private var episode=""
@@ -154,11 +176,21 @@ struct SourcePanel:View{
                 Button(saved ? "Saved ✓":"+ Watchlist"){saved.toggle();bookmark()}
                 Button("Close"){dismiss()}.keyboardShortcut(.cancelAction)
             }
-            Text(film.summary).foregroundStyle(.secondary)
+            HStack{
+                Text(film.summary).foregroundStyle(.secondary).lineLimit(1)
+                if let url=trailer ?? film.trailer {Link("▶ Trailer",destination:url)}
+                else if let url=film.trailerSearch {Link("Find trailer ↗",destination:url)}
+                if let url=film.imdbURL {Link("View on IMDb ↗",destination:url)}
+            }
             Text(film.description ?? "").lineLimit(4)
             if !episodes.isEmpty {
+                HStack{
                 Picker("Episode",selection:$episode){
                     ForEach(episodes){e in Text(e.label).tag(e.id)}
+                }
+                if let e=currentEpisode {
+                    Button("Download season \(e.season)…"){seasonSheet=true}
+                }
                 }
             }
             Divider()
@@ -183,12 +215,21 @@ struct SourcePanel:View{
                         Text(source.quality).bold().foregroundStyle(.mint).frame(width:72)
                         Text(source.title ?? "Torrent").font(.callout).lineLimit(4)
                         Spacer()
-                        Button("Download…"){select(source,episodes.first{$0.id==episode})}.buttonStyle(.bordered)
+                        Button("Watch"){select(source,currentEpisode,true)}.buttonStyle(.borderedProminent)
+                        Button("Download…"){select(source,currentEpisode,false)}.buttonStyle(.bordered)
                     }.padding(.vertical,7)
                 }.listStyle(.inset)
             }
-            Text("Choose only content you have permission to download. Source details are provided by third parties.").font(.caption).foregroundStyle(.secondary)
+            Text("Watch uses a temporary disk cache and shares pieces with peers. Stop streaming in the sidebar to clear it. Choose authorized content.").font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(width:730,height:530).preferredColorScheme(.dark)
+        .task {
+            if film.trailer==nil {trailer=(try? await Catalog.details(film))?.trailer}
+        }
+        .sheet(isPresented:$seasonSheet,onDismiss:{
+            if !seasonJobs.isEmpty {queue(seasonJobs)}
+        }){
+            SeasonPanel(film:film,episodes:episodes.filter{$0.season==currentEpisode?.season},manifest:manifest,quality:quality,filter:filter,folder:folder){seasonJobs=$0}
+        }
         .task(id:episode+"|"+String(retry)){
             busy=true;issue="";results=[];quality="All"
             do{

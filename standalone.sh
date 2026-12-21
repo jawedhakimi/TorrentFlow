@@ -10,6 +10,7 @@ licenses="$c/Resources/Licenses"
 mkdir -p "$fw" "$licenses" "$c/MacOS"
 bash compile.sh
 cp Sources/Info.plist "$c/"
+cp Sources/TorrentFlow.icns "$c/Resources/"
 plutil -replace LSMinimumSystemVersion -string 27.0 "$c/Info.plist"
 swiftc -module-cache-path build/cache -target arm64-apple-macos27.0 -import-objc-header Sources/Bridge.h Sources/*.swift build/Engine.o -lc++ $(pkg-config --libs libtorrent-rasterbar) -o "$bin"
 cp /opt/homebrew/opt/libtorrent-rasterbar/LICENSE "$licenses/libtorrent.txt"

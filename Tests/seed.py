@@ -5,6 +5,8 @@ with tempfile.TemporaryDirectory() as d:
  os.mkdir('out')
  os.mkdir('pack')
  pathlib.Path('pack/first.bin').write_bytes(os.urandom(1048576))
+ second=pathlib.Path('pack/second.bin')
+ second.write_bytes(os.urandom(1048576))
  src=pathlib.Path('pack/sample.bin')
  src.write_bytes(os.urandom(1048576))
  fs=lt.file_storage()
@@ -19,6 +21,7 @@ with tempfile.TemporaryDirectory() as d:
   time.sleep(.1)
  assert h.status().is_seeding
  subprocess.run([binary,lt.make_magnet_uri(h)],check=True)
+ assert second.read_bytes()==pathlib.Path('out/pack/second.bin').read_bytes()
  assert src.read_bytes()==pathlib.Path('out/pack/sample.bin').read_bytes()
  assert not pathlib.Path('out/pack/first.bin').exists()
- print('Verified 1 MiB transfer')
+ print('Verified 2 MiB season selection')

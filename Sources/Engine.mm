@@ -24,6 +24,9 @@ void bandwidth(int down,int up){
     else engine=std::make_unique<lt::session>(p);
 }
 NSString *startTask(NSString *key,NSString *source,NSString *folder,NSString *resume,BOOL paused,int selection){
+    return startPack(key,source,folder,resume,paused,selection<0 ? @[] : @[@(selection)],NO);
+}
+NSString *startPack(NSString *key,NSString *source,NSString *folder,NSString *resume,BOOL paused,NSArray<NSNumber *> *indices,BOOL temporary){
     try {
         lt::add_torrent_params p;
         NSData *data=[NSData dataWithContentsOfFile:resume];
@@ -31,11 +34,17 @@ NSString *startTask(NSString *key,NSString *source,NSString *folder,NSString *re
         else if([source hasPrefix:@"magnet:"]) p=lt::parse_magnet_uri(source.UTF8String);
         else p=lt::load_torrent_file(source.fileSystemRepresentation);
         p.save_path=folder.fileSystemRepresentation;
-        if(selection>=0 && selection<=100000){
+        if(indices.count){
             p.flags |= lt::torrent_flags::default_dont_download;
-            p.file_priorities.assign(selection+1,lt::dont_download);
-            p.file_priorities[selection]=lt::default_priority;
+            p.file_priorities.clear();
+            for(NSNumber *value in indices){
+                int n=value.intValue;
+                if(n<0 || n>100000)return @"Invalid file index";
+                if(p.file_priorities.size()<=size_t(n))p.file_priorities.resize(n+1,lt::dont_download);
+                p.file_priorities[n]=lt::default_priority;
+            }
         }
+        if(temporary)p.flags |= lt::torrent_flags::upload_mode;
         p.flags &= ~lt::torrent_flags::auto_managed;
         p.flags |= lt::torrent_flags::duplicate_is_error;
         if(paused) p.flags |= lt::torrent_flags::paused;
@@ -62,13 +71,18 @@ NSDictionary<NSString *, id> *pollTask(NSString *key){
     try {
         auto h=jobs.at(key.UTF8String);
         auto s=h.status();
+        NSMutableDictionary *video=[NSMutableDictionary dictionary];
         NSMutableArray *files=[NSMutableArray array];
         if(auto ti=h.torrent_file()){
             auto const &fs=ti->files();
             auto priorities=h.get_file_priorities();
-            for(auto i:fs.file_range())if(!fs.pad_file_at(i) && (size_t(int(i))>=priorities.size() || priorities[int(i)]!=lt::dont_download))[files addObject:str(fs.file_path(i))];
+            for(auto i:fs.file_range())if(!fs.pad_file_at(i) && (size_t(int(i))>=priorities.size() || priorities[int(i)]!=lt::dont_download)){
+                NSString *path=str(fs.file_path(i));
+                [files addObject:path];
+                video[path]=@[@(int(i)),@(fs.file_size(i))];
+            }
         }
-        return @{@"name":str(s.name),@"files":files,@"done":@(s.total_wanted_done),
+        return @{@"name":str(s.name),@"files":files,@"video":video,@"done":@(s.total_wanted_done),
           @"size":@(s.total_wanted),@"down":@(s.download_payload_rate),@"up":@(s.upload_payload_rate),
           @"peers":@(s.num_peers),@"seeds":@(s.num_seeds),@"complete":@(s.is_finished && s.has_metadata && s.total_wanted>0),
           @"checking":@(s.state==lt::torrent_status::checking_files || s.state==lt::torrent_status::checking_resume_data),
@@ -88,3 +102,61 @@ void forgetTask(NSString *key){
     if(it!=jobs.end()){engine->remove_torrent(it->second);jobs.erase(it);}
 }
 void shutdownEngine(){jobs.clear();engine.reset();}
+
+// Called on the same main queue as pollTask and forgetTask. An empty
+// buffer means the requested range is still waiting for verified pieces.
+NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
+    try {
+        auto h=jobs.at(key.UTF8String);
+        auto ti=h.torrent_file();
+        if(!ti || index<0 || index>=ti->num_files() || offset<0 || count<=0)return nil;
+        auto const &fs=ti->files();
+        lt::file_index_t file{index};
+        if(offset>=fs.file_size(file) || h.file_priority(file)==lt::dont_download)return nil;
+        auto absolute=fs.file_offset(file)+offset;
+        int piece=int(absolute/fs.piece_length());
+        int last=int((fs.file_offset(file)+fs.file_size(file)-1)/fs.piece_length());
+        auto status=h.status(lt::torrent_handle::query_pieces | lt::torrent_handle::query_save_path);
+        auto present=[&](int n){
+            return status.is_seeding || (n<status.pieces.size() && status.pieces[lt::piece_index_t{n}]);
+        };
+        // Temporary sessions fetch metadata first, then only player ranges
+        // plus a small lookahead. Persistent transfers keep normal priorities.
+        if(status.flags & lt::torrent_flags::upload_mode && [key hasPrefix:@"watch-"]){
+            std::vector<lt::download_priority_t> priorities(ti->num_pieces(),lt::dont_download);
+            int ahead=std::max(2,4194304/fs.piece_length());
+            for(int n=piece;n<=std::min(last,piece+ahead);++n)priorities[n]=lt::default_priority;
+            h.prioritize_pieces(priorities);
+            h.unset_flags(lt::torrent_flags::upload_mode);
+        }
+        if(!present(piece)){
+            if([key hasPrefix:@"watch-"]){
+                int ahead=std::max(2,4194304/fs.piece_length());
+                std::vector<std::pair<lt::piece_index_t,lt::download_priority_t>> range;
+                for(int n=piece;n<=std::min(last,piece+ahead);++n)
+                    range.emplace_back(lt::piece_index_t{n},lt::default_priority);
+                h.prioritize_pieces(range);
+            }
+            if(!(status.flags & lt::torrent_flags::paused)){
+                for(int n=piece;n<=std::min(last,piece+5);++n)
+                    if(!present(n))h.set_piece_deadline(lt::piece_index_t{n},(n-piece)*250);
+            }
+            return [NSData data];
+        }
+        int64_t end=std::min<int64_t>(fs.file_size(file)-offset,std::min(count,262144));
+        int64_t available=fs.piece_length()-absolute%fs.piece_length();
+        while(available<end && piece<last && present(piece+1)){
+            ++piece;
+            available+=fs.piece_length();
+        }
+        NSString *root=[str(status.save_path) stringByResolvingSymlinksInPath];
+        NSString *path=[[root stringByAppendingPathComponent:str(fs.file_path(file))] stringByResolvingSymlinksInPath];
+        if(![path hasPrefix:[root stringByAppendingString:@"/"]])return nil;
+        NSFileHandle *handle=[NSFileHandle fileHandleForReadingAtPath:path];
+        if(!handle)return [NSData data];
+        if(![handle seekToOffset:offset error:nil])return nil;
+        NSData *bytes=[handle readDataUpToLength:std::min(end,available) error:nil];
+        [handle closeFile];
+        return bytes;
+    } catch(...) {return nil;}
+}

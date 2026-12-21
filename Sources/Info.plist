@@ -19,6 +19,8 @@
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>TorrentFlow</string>
+	<key>CFBundleIconFile</key>
+	<string>TorrentFlow.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.torrentflow.mac</string>
 	<key>CFBundleName</key>
@@ -26,7 +28,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0</string>
+	<string>2.1</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -41,7 +43,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSHighResolutionCapable</key>

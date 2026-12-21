@@ -67,20 +67,37 @@ struct Inspector:View {
     let job:Transfer
     let s:Stats
     let edit:()->Void
-    @ViewState private var player:AVPlayer?
+    let match:(Film)->Void
+    @ViewState private var matching=false
+    @ViewState private var playbackError=""
     @ViewState private var scan = ""
     var body:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:13){
                 Text(s.name).font(.headline).textSelection(.enabled)
                 Text(s.state(job)).foregroundStyle(.secondary)
-                if let path=s.files.first(where:{["mov","mp4","m4v"].contains(URL(filePath:$0).pathExtension.lowercased())}) {
-                    Button {player=AVPlayer(url:URL(filePath:job.folder).appending(path:path));player?.play()} label:{
-                        Label(s.complete ? "Play" : "Watch preview",systemImage:"play.fill")
-                    }.buttonStyle(.borderedProminent).disabled(s.value("done")==0)
-                } else if job.displayName != nil && !s.files.isEmpty {
-                    Text("Use Reveal to open this format in a compatible player.").font(.caption)
+                if let film=job.film {
+                    Text(film.summary).font(.caption)
+                    if let url=film.imdbURL {Link("View on IMDb ↗",destination:url)}
+                    if let url=film.trailer {Link("▶ Trailer",destination:url)}
+                    else if let url=film.trailerSearch {Link("Find trailer ↗",destination:url)}
+                    if let text=film.description {Text(text).lineLimit(4).font(.caption)}
                 }
+                Button(job.film==nil ? "Match IMDb title…" : "Change IMDb title…"){matching=true}
+                    .sheet(isPresented:$matching){
+                        MatchTitle(term:job.displayName?.components(separatedBy:" · ").first ?? "",choose:match)
+                    }
+                if let path=s.primary {
+                    if Stats.native(path) {
+                        Button(s.complete ? "Play" : "Watch now"){play(path,false)}.buttonStyle(.borderedProminent)
+                            .disabled(job.waiting || (job.paused && !s.complete))
+                    }
+                    if Playback.shared.vlc != nil {
+                        Button("Watch in VLC"){play(path,true)}.disabled(job.waiting || (job.paused && !s.complete))
+                    } else if !Stats.native(path) {Text("Install VLC to watch this format.")}
+                    if !s.complete {Text(job.paused ? "Resume the transfer to watch." : "Playback waits for verified pieces. Keep TorrentFlow open.").font(.caption)}
+                } else if s.files.isEmpty {Text("Waiting for the file list…").font(.caption)}
+                if !playbackError.isEmpty {Text(playbackError).foregroundStyle(.red)}
                 if let date=job.scheduled { Text(date.formatted()) }
                 if !job.tag.isEmpty {Label(job.tag,systemImage:"tag")}
                 LabeledContent("Connected seeds",value:String(s.value("seeds")))
@@ -97,8 +114,9 @@ struct Inspector:View {
                             Text(path).font(.caption).lineLimit(2).truncationMode(.middle)
                             Spacer()
                             Button("Reveal",systemImage:"magnifyingglass"){NSWorkspace.shared.activateFileViewerSelecting([url])}.labelStyle(.iconOnly)
-                            if ["mov","mp4","m4v","mp3","m4a"].contains(url.pathExtension.lowercased()){
-                                Button("Preview",systemImage:"play.circle"){player=AVPlayer(url:url)}.labelStyle(.iconOnly)
+                            if Stats.native(path) || Stats.video(path){
+                                Button("Watch",systemImage:"play.circle"){play(path,!Stats.native(path))}.labelStyle(.iconOnly)
+                                    .disabled(job.waiting || (job.paused && !s.complete))
                             }
                         }
                     }
@@ -106,12 +124,11 @@ struct Inspector:View {
                 Button("Scan files with ClamAV"){scanFiles()}.disabled(!s.complete || scan=="Scanning…")
                 Text(scan).font(.caption)
             }.padding()
-        }.sheet(isPresented:Binding(get:{player != nil},set:{if !$0{player?.pause();player=nil}})){
-            VStack{VideoPlayer(player:player).frame(width:660,height:380)
-                Text("Incomplete media may need more data before playback.")
-                Button("Close"){player?.pause();player=nil}
-            }.padding()
         }
+    }
+    func play(_ path:String,_ external:Bool){
+        playbackError=""
+        Playback.shared.play(job,s,path,external:external){playbackError=$0}
     }
     func scanFiles(){
         let files = s.files.map{URL(filePath:job.folder).appending(path:$0).path}
@@ -135,6 +152,61 @@ struct Inspector:View {
                     }
                 } catch {return "Could not start ClamAV. Check its installation."}
             }.value
+        }
+    }
+}
+
+struct MatchTitle:View {
+    @Environment(\.dismiss) var dismiss
+    @ViewState var term:String
+    let choose:(Film)->Void
+    @ViewState private var found:[Film]=[]
+    @ViewState private var status=""
+    @ViewState private var searching=false
+    var body:some View {
+        VStack(alignment:.leading,spacing:14){
+            Text("Match an IMDb title").font(.title2.bold())
+            Text("Search Cinemeta by movie or series title. Only the text you submit is sent.")
+            HStack{
+                TextField("Title",text:$term).onSubmit(search)
+                Button("Search",action:search).disabled(searching || term.isEmpty)
+            }
+            if searching {ProgressView()}
+            Text(status)
+            List(found){film in
+                HStack{
+                    VStack(alignment:.leading){
+                        Text(film.name).bold()
+                        Text((film.type=="movie" ? "Movie   ":"Series   ")+film.summary)
+                    }
+                    Spacer()
+                    if let url=film.imdbURL {Link("IMDb ↗",destination:url)}
+                    Button("Select"){
+                        Task {
+                            let full=try? await Catalog.details(film)
+                            choose(full ?? film)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            Button("Cancel"){dismiss()}.keyboardShortcut(.cancelAction)
+        }.padding(20).frame(width:580,height:440)
+    }
+    func search(){
+        guard !searching,!term.isEmpty else{return}
+        searching=true
+        found=[]
+        status=""
+        let title=term
+        Task {
+            defer {searching=false}
+            do {
+                async let movies=Catalog.listing("movie",title)
+                async let series=Catalog.listing("series",title)
+                found=try await (movies+series).filter{$0.imdbURL != nil}
+                if found.isEmpty {status="No titles found."}
+            } catch {status=error.localizedDescription}
         }
     }
 }

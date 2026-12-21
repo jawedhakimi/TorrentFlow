@@ -4,11 +4,13 @@ extern "C" {
 #endif
 NS_ASSUME_NONNULL_BEGIN
 NSString *startTask(NSString *key, NSString *source, NSString *folder, NSString *resume, BOOL paused, int selection);
+NSString *startPack(NSString *key, NSString *source, NSString *folder, NSString *resume, BOOL paused, NSArray<NSNumber *> *indices, BOOL temporary);
 NSDictionary<NSString *, id> *pollTask(NSString *key);
 void controlTask(NSString *key, BOOL pause, int down, int up, BOOL sequential);
 NSString *checkpoint(NSString *key, NSString *path);
 void forgetTask(NSString *key);
 void bandwidth(int down,int up);
+NSData * _Nullable videoChunk(NSString *key, int index, int64_t offset, int count);
 void shutdownEngine(void);
 NS_ASSUME_NONNULL_END
 

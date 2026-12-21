@@ -7,12 +7,16 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0EE85933F5C27875E8AF4BDF /* Playback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F97FDCF450256BABA424A2CC /* Playback.swift */; };
 		2BBD551038F51CF2375D6010 /* Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2956EC7F5C780775A8001245 /* Catalog.swift */; };
+		5BA825BCDBA2187F4B83CDA8 /* Season.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A05101B948CF981CB65C28 /* Season.swift */; };
 		5F6474F7FAB099C17601B9E4 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0ABC906CC333743841CD74C /* App.swift */; };
 		7B7F6CF48A37B57C6CD83D94 /* Engine.mm in Sources */ = {isa = PBXBuildFile; fileRef = 1FA6DD3D2D09B2D758A820C8 /* Engine.mm */; };
 		BA39D21805AAC8F954ED3457 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55E8E799C1E7CCC9814F91FE /* Library.swift */; };
 		BC5AA5674F554348C06757F5 /* Details.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FD3D3D2B2B64DD8157F6F2B /* Details.swift */; };
 		C0A1B27508422F8FAFDFE784 /* Cinema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67519DEF0B1ED13DB80CBD06 /* Cinema.swift */; };
+		D2DD60FB424F0D38734ADBCD /* VPN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631E72818AC38749753E620F /* VPN.swift */; };
+		EDA038C7F190FA0171E60864 /* TorrentFlow.icns in Resources */ = {isa = PBXBuildFile; fileRef = DA633ED07128D8A41C5830DC /* TorrentFlow.icns */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,10 +25,14 @@
 		2956EC7F5C780775A8001245 /* Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
 		4FD3D3D2B2B64DD8157F6F2B /* Details.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Details.swift; sourceTree = "<group>"; };
 		55E8E799C1E7CCC9814F91FE /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		631E72818AC38749753E620F /* VPN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPN.swift; sourceTree = "<group>"; };
 		67519DEF0B1ED13DB80CBD06 /* Cinema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cinema.swift; sourceTree = "<group>"; };
 		A511E1D7E6E91A34E02CA803 /* Bridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Bridge.h; sourceTree = "<group>"; };
 		C0DCAAE3E19068145CCB3C01 /* TorrentFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TorrentFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA633ED07128D8A41C5830DC /* TorrentFlow.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = TorrentFlow.icns; sourceTree = "<group>"; };
 		E0ABC906CC333743841CD74C /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		F0A05101B948CF981CB65C28 /* Season.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Season.swift; sourceTree = "<group>"; };
+		F97FDCF450256BABA424A2CC /* Playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playback.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -47,6 +55,10 @@
 				1FA6DD3D2D09B2D758A820C8 /* Engine.mm */,
 				0A67DF22CE92E4715A2C88C6 /* Info.plist */,
 				55E8E799C1E7CCC9814F91FE /* Library.swift */,
+				F97FDCF450256BABA424A2CC /* Playback.swift */,
+				F0A05101B948CF981CB65C28 /* Season.swift */,
+				DA633ED07128D8A41C5830DC /* TorrentFlow.icns */,
+				631E72818AC38749753E620F /* VPN.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -67,6 +79,7 @@
 			buildConfigurationList = 8C180FAA56D7661BEFD4023F /* Build configuration list for PBXNativeTarget "TorrentFlow" */;
 			buildPhases = (
 				FECB7B0E840EC289F0640C08 /* Sources */,
+				807692F5FCA3A8ECF60960E2 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -109,6 +122,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		807692F5FCA3A8ECF60960E2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EDA038C7F190FA0171E60864 /* TorrentFlow.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		FECB7B0E840EC289F0640C08 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -120,6 +144,9 @@
 				BC5AA5674F554348C06757F5 /* Details.swift in Sources */,
 				7B7F6CF48A37B57C6CD83D94 /* Engine.mm in Sources */,
 				BA39D21805AAC8F954ED3457 /* Library.swift in Sources */,
+				0EE85933F5C27875E8AF4BDF /* Playback.swift in Sources */,
+				5BA825BCDBA2187F4B83CDA8 /* Season.swift in Sources */,
+				D2DD60FB424F0D38734ADBCD /* VPN.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
