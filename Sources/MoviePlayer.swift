@@ -28,6 +28,15 @@ private final class VideoViewport:NSView {
     }
 }
 
+enum SubtitleSize {
+    static let key="subtitleSizePercent"
+    static let standard=75
+    static func clamp(_ value:Int)->Int {min(200,max(50,value))}
+    static var saved:Int {clamp(UserDefaults.standard.object(forKey:key) as? Int ?? standard)}
+    // VLC uses a divisor of the video height. Larger divisors give smaller text.
+    static func divisor(_ percent:Int)->Int {Int((2400.0/Double(clamp(percent))).rounded())}
+}
+
 final class MoviePlayer: NSViewController {
     weak var library:Library?
     var transferID=""
@@ -44,7 +53,23 @@ final class MoviePlayer: NSViewController {
     private var monitor:Any?
     private let viewport=VideoViewport(frame:.zero)
     private var video:VLCVideoView {viewport.surface}
-    let engine = VLCMediaPlayer(options:["--no-play-and-pause"])
+    let engine = VLCMediaPlayer(options:["--no-play-and-pause",
+        "--freetype-rel-fontsize=\(SubtitleSize.divisor(SubtitleSize.saved))"])
+
+    func setSubtitleSize(_ percent:Int){
+        let size=SubtitleSize.clamp(percent)
+        controls.scale=size
+        UserDefaults.standard.set(size,forKey:SubtitleSize.key)
+        applySubtitleSize()
+    }
+
+    private func applySubtitleSize(){
+        // VLCKit 3.7.3 exposes the NSNumber setter at runtime on macOS.
+        let setter=NSSelectorFromString("setTextRendererFontSize:")
+        if engine.responds(to:setter) {
+            _=engine.perform(setter,with:NSNumber(value:SubtitleSize.divisor(controls.scale)))
+        }
+    }
     private var timer: Timer?
     private var history:ViewingHistory?
     private var currentPoint:WatchPoint?
@@ -197,6 +222,7 @@ final class MoviePlayer: NSViewController {
         media.addOption(":audio-language=eng,en,English")
         media.addOption(":network-caching=1500")
         engine.media=media
+        applySubtitleSize()
         engine.play()
         engine.rate=Float(controls.speed)
         changeVolume(controls.volume)
@@ -374,6 +400,7 @@ final class MoviePlayer: NSViewController {
             controls.caption=""
             controls.textName=""
             engine.currentVideoSubTitleIndex=id
+            applySubtitleSize()
         }
         controls.panel=nil
         controls.reveal()
@@ -437,7 +464,7 @@ fileprivate final class Controls: ObservableObject {
     @Published var caption=""
     @Published var  textName=""
     @Published var notice=""
-    @Published var scale=100
+    @Published var scale=SubtitleSize.saved
     @Published var lift=5
     @Published var subDelay=0
     @Published var audioDelay=0
@@ -629,12 +656,15 @@ fileprivate struct PlayerOverlay:View {
                 Text("Settings").font(.headline)
                 ScrollView{
                     VStack(alignment:.leading,spacing:8){
+                        adjustment("Subtitle size","\(model.scale)%"){model.owner?.setSubtitleSize(model.scale+$0*5)}
+                        Slider(value:Binding(get:{Double(model.scale)},set:{model.owner?.setSubtitleSize(Int($0))}),in:50...200,step:5)
+                            .tint(gold).accessibilityLabel("Subtitle size")
+                        Button("Reset to 75%"){model.owner?.setSubtitleSize(SubtitleSize.standard)}
+                            .buttonStyle(.plain).foregroundStyle(gold)
                         delayControl(false)
-                        adjustment("Size","\(model.scale)%"){model.scale=min(200,max(50,model.scale+$0*10))}
-                            .disabled(model.textName.isEmpty)
                         adjustment("Vertical position","\(model.lift)%"){model.lift=min(80,max(0,model.lift+$0*5))}
                             .disabled(model.textName.isEmpty)
-                        Text(model.textName.isEmpty ? "Size and position apply to online and imported text.":"Text subtitles active").font(.caption).foregroundStyle(.secondary)
+                        Text(model.textName.isEmpty ? "Bitmap or styled subtitles may use fixed sizes. Position applies to imported and online text.":"Text subtitles active").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)

@@ -10,7 +10,7 @@
 
 ## Installation
 
-Open build/TorrentFlow-2.1.10-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
+Open build/TorrentFlow-2.1.11-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
 
 To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/standalone/TorrentFlow.app. The separate build.sh script produces a development build only.
 
@@ -70,7 +70,7 @@ Choose Help → Keyboard Shortcuts from the Mac menu bar at any time. With the p
 
 The bottom-right controls open Statistics, Playback speed, Subtitles, Audio tracks, Now playing, Fit or Fill, Full screen and More. Press F or double-click the video to toggle full screen. Escape exits full screen after closing any open panel. Press Z to switch between Fit (entire picture) and Fill (crop to window). Matching aspect ratios look the same in both modes. Space toggles playback and arrows skip ten seconds. Statistics measures verified bytes for the playing file. Playback speed ranges from 0.5× to 4×. The waveform and subtitle panels have independent delay controls in 0.1-second steps.
 
-Subtitles can come from the video, a UTF-8 SRT file or Find online. The online action sends the title and episode IDs to OpenSubtitles via the Stremio add-on. Imported and online text supports size and position adjustments. Embedded tracks retain their own styling.
+Subtitles can come from the video, a UTF-8 SRT file or Find online. Press S and adjust Subtitle size from 50% to 200% in 5% steps. The default is 75%. This preference persists for embedded text, imported SRT and online subtitles. Bitmap subtitles and some styled tracks can have fixed sizes. The online action sends the title and episode IDs to OpenSubtitles via the Stremio add-on. Imported and online text supports size and position adjustments. Embedded tracks retain their own styling.
 
 Now playing lists local video files and shows episode metadata for matched series. Pick an episode and choose a release to stream it. More can save a stream, reveal a download, copy a local stream link or magnet, or hand playback to an installed VLC app. The local link works only on this computer while the current player stays open.
 
