@@ -67,6 +67,12 @@ import VLCKit
             let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,characters:key,charactersIgnoringModifiers:key,isARepeat:false,keyCode:code)!
             app.sendEvent(event)
         }
+        if !window.isKeyWindow {
+            app.activate(ignoringOtherApps:true)
+            window.makeKeyAndOrderFront(nil)
+            settle(0.5)
+        }
+        precondition(window.isKeyWindow,"Keyboard test requires a focused player")
         press("m",46)
         precondition(engine.audio?.isMuted==true)
         press("m",46)

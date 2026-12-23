@@ -1,0 +1,208 @@
+import SwiftUI
+import UserNotifications
+import Sparkle
+
+final class Releases {
+    static let shared=Releases()
+    let updater:SPUStandardUpdaterController?
+    init(){
+        let bundle=Bundle.main
+        if let key=bundle.object(forInfoDictionaryKey:"SUPublicEDKey") as? String,
+           Data(base64Encoded:key)?.count==32,
+           let feed=bundle.object(forInfoDictionaryKey:"SUFeedURL") as? String,URL(string:feed)?.scheme=="https" {
+            updater=SPUStandardUpdaterController(startingUpdater:true,updaterDelegate:nil,userDriverDelegate:nil)
+        } else {updater=nil}
+    }
+}
+struct FlowSettings:View {
+    @ObservedObject var lib:Library
+    @AppStorage("quality") var quality="Auto"
+    @AppStorage("fallback") var fallback=true
+    @AppStorage("prefetch") var prefetch=true
+    @AppStorage("audioLanguage") var audio="English"
+    @AppStorage("subtitleLanguage") var subtitles="English"
+    @AppStorage("captionFont") var font="System"
+    @AppStorage("captionColor") var color="White"
+    @AppStorage("captionBackground") var opacity=0.25
+    @AppStorage("notify") var notify=false
+    @AppStorage("privateViewing") var privacy=false
+    @AppStorage("battery") var battery=false
+    @AppStorage("organize") var organize=false
+    @AppStorage("vpnID") var vpn=""
+    @AppStorage("cacheGB") var limit=0
+    @AppStorage("profile") var profile="Default"
+    @AppStorage("profiles") var profiles="Default"
+    @AppStorage("hotkeyRevision") var revision=0
+    @AppStorage("destination") var destination=URL.downloadsDirectory.path
+    @ViewState private var keys=Hotkeys.keys
+    @ViewState private var services=[VPNService]()
+    @ViewState private var name=""
+    @ViewState private var notice=""
+    @ViewState private var clear=false
+    @ViewState private var automatic=Releases.shared.updater?.updater.automaticallyChecksForUpdates ?? false
+    var body:some View {
+        TabView{
+            playback.tabItem{Label("Playback",systemImage:"play.circle")}
+            storageView.tabItem{Label("Transfers",systemImage:"externaldrive")}
+            personal.tabItem{Label("Profiles",systemImage:"person.2")}
+            bindings.tabItem{Label("Shortcuts",systemImage:"keyboard")}
+            updates.tabItem{Label("Updates",systemImage:"arrow.triangle.2.circlepath")}
+        }.formStyle(.grouped).frame(width:590,height:520)
+    }
+    var playback:some View {
+        Form {
+            Section("Smart Pick"){
+                Picker("Preferred resolution",selection:$quality){ForEach(["Auto","720p","1080p","4K"],id:\.self){Text($0)}}
+                Toggle("Try another English source if streaming stalls",isOn:$fallback)
+                Text("Smart Pick can try three alternatives and resume near your last position.").font(.caption)
+                Toggle("Prepare the next episode during the last 90 seconds",isOn:$prefetch)
+            }
+            Section("Preferred tracks"){
+                Picker("Audio",selection:$audio){ForEach(Preferences.languages+["Source default"],id:\.self){Text($0)}}
+                Picker("Subtitles",selection:$subtitles){ForEach(Preferences.languages+["Off","Source default"],id:\.self){Text($0)}}
+                Text("Applies to the next video when a matching embedded track exists.").font(.caption)
+            }
+            Section("Online and imported captions"){
+                Picker("Font",selection:$font){ForEach(CaptionStyle.fonts,id:\.self){Text($0)}}
+                Picker("Color",selection:$color){ForEach(CaptionStyle.colors.keys.sorted(),id:\.self){Text($0)}}
+                Slider(value:$opacity,in:0...1){Text("Background opacity")}
+                Text("A sample subtitle").font(font=="System" ? .headline:.custom(font,size:17))
+                    .foregroundStyle(CaptionStyle.colors[color] ?? .white).padding(5).background(.black.opacity(opacity)).padding(5).background(.gray)
+            }
+        }
+    }
+    var storageView:some View {
+        Form{
+            Section("Downloads"){
+                LabeledContent("Destination"){Button(URL(filePath:destination).lastPathComponent){if let path=choose(true){destination=path}}}
+                Toggle("Organize new titles by Movies or TV Shows and name",isOn:$organize)
+                Toggle("Notify when a download completes",isOn:$notify).onChange(of:notify){_,on in
+                    if on {Task{
+                        if (try? await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound])) != true {notify=false;notice="Allow notifications in System Settings."}
+                    }}
+                }
+                Toggle("Pause transfers on battery power",isOn:$battery)
+                Picker("Require VPN profile",selection:$vpn){
+                    Text("Off").tag("")
+                    ForEach(services){Text($0.name).tag($0.id)}
+                    if !vpn.isEmpty && !services.contains(where:{$0.id==vpn}) {Text("Unavailable").tag(vpn)}
+                }.task {services=(try? await Task.detached{try VPNService.list()}.value) ?? []}
+                Text("The app polls macOS and pauses transfers if the profile disconnects. Active streams stop. This cannot guarantee traffic routing or prevent every leak.").font(.caption)
+                if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.orange)}
+            }
+            Section("Storage"){
+                LabeledContent("Saved transfer data",value:bytes(lib.jobs.reduce(0){$0+(lib.snapshots[$1.id]?.value("done") ?? 0)}))
+                LabeledContent("Active stream",value:bytes(lib.stream.flatMap{lib.snapshots[$0.id]?.value("done")} ?? 0))
+                Picker("Stop temporary playback at",selection:$limit){
+                    Text("Unlimited").tag(0)
+                    ForEach([1,2,4,8,16,32,64],id:\.self){Text("\($0) GiB").tag($0)}
+                }
+                Button("Clean abandoned caches older than a day"){StreamCache.clean(excluding:lib.stream?.folder);notice="Cache check complete."}
+                if !notice.isEmpty {Text(notice)}
+            }
+        }
+    }
+    private func selectProfile(_ next:String){
+        guard next != profile else{return}
+        Playback.shared.stop()
+        lib.stopStream()
+        profile=next
+        Shelf.shared.reload()
+        ViewingHistory.shared.reload()
+    }
+    var personal:some View {
+        Form {
+            Section("Local profiles"){
+                Picker("Active profile",selection:Binding(get:{profile},set:selectProfile)){ForEach(profiles.components(separatedBy:"|"),id:\.self){Text($0)}}
+                HStack{
+                    TextField("New profile",text:$name)
+                    Button("Create"){
+                        profiles+="|"+name;selectProfile(name);name=""
+                    }.disabled(name.trimmingCharacters(in:.whitespaces).isEmpty || name.count>32 || name.contains(where:{"|/:".contains($0)}) || profiles.components(separatedBy:"|").contains(name))
+                }
+                Text("Profiles have separate history, lists and recommendations. Downloads and settings are shared. Switching profiles closes playback.").font(.caption)
+                Toggle("Private viewing",isOn:$privacy)
+                Text("Stops new playback records and hides history. Peers and metadata providers can still see network requests.").font(.caption)
+                Button("Clear viewing history…",role:.destructive){clear=true}
+                .confirmationDialog("Clear this profile’s history and watched marks?",isPresented:$clear){
+                    Button("Clear history",role:.destructive){
+                        ViewingHistory.shared.clear()
+                        Shelf.shared.data.watched=[];Shelf.shared.data.episodes=[];Shelf.shared.data.recent=[]
+                    }
+                }
+            }
+            TraktImport().id(profile)
+        }
+    }
+    var bindings:some View {
+        Form{
+            Section("Choose a key to swap assignments"){
+                ForEach(keys.indices,id:\.self){i in
+                    Picker(Hotkeys.titles[i],selection:Binding(get:{keys[i]},set:{key in
+                        if let other=keys.firstIndex(of:key){keys[other]=keys[i]}
+                        keys[i]=key;Hotkeys.keys=keys;revision+=1
+                    })){
+                        ForEach(Array(" abcdefghijklmnopqrstuvwxyz0123456789[]").map{String($0)},id:\.self){Text(Hotkeys.label($0))}
+                    }
+                }
+                Button("Restore defaults"){keys=Hotkeys.originals;Hotkeys.keys=keys;revision+=1}
+            }
+        }
+    }
+    var updates:some View {
+        Form{
+            Section("TorrentFlow "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")){
+                if let updater=Releases.shared.updater {
+                    Toggle("Automatically check for updates",isOn:$automatic).onChange(of:automatic){_,value in updater.updater.automaticallyChecksForUpdates=value}
+                    Button("Check for updates"){updater.checkForUpdates(nil)}
+                }else{Text("This build has no signed Sparkle feed. Automatic updates are unavailable.")}
+                Link("View GitHub releases",destination:URL(string:"https://github.com/jawedhakimi/TorrentFlow/releases")!)
+            }
+        }
+    }
+}
+
+struct TraktImport:View {
+    @ViewState private var client=""
+    @ViewState private var token=""
+    @ViewState private var status=""
+    @ViewState private var busy=false
+    struct Entry:Decodable {
+        struct Title:Decodable {struct IDs:Decodable{let imdb:String?};let ids:IDs}
+        let movie,show:Title?
+    }
+    var body:some View {
+        Section("Trakt · optional"){
+            Text("Import your 50 most recently watched movies and shows. Credentials stay in this window. Title IDs are looked up on Cinemeta.").font(.caption)
+            TextField("Trakt client ID",text:$client)
+            SecureField("Personal access token",text:$token)
+            Button("Import watched titles"){
+                busy=true;status="Importing…"
+            }.disabled(client.isEmpty || token.isEmpty || busy || Preferences.privateMode)
+            .task(id:busy){if busy {await load()}}
+            if !status.isEmpty {Text(status)}
+        }
+    }
+    func load() async {
+        let owner=Preferences.profile
+        defer{busy=false;token=""}
+        do{
+            var request=URLRequest(url:URL(string:"https://api.trakt.tv/users/me/history?limit=50")!)
+            request.allHTTPHeaderFields=["Authorization":"Bearer "+token,"trakt-api-key":client,"trakt-api-version":"2","Content-Type":"application/json"]
+            let (data,response)=try await URLSession(configuration:.ephemeral).data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.userAuthenticationRequired)}
+            var seen=Set<String>()
+            for entry in try JSONDecoder().decode([Entry].self,from:data).reversed(){
+                guard let id=(entry.movie ?? entry.show)?.ids.imdb,id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil,!seen.contains(id) else{continue}
+                struct Result:Decodable {let meta:Film}
+                let type=entry.movie==nil ? "series":"movie"
+                if let item=try? await Catalog.fetch(Catalog.base+"/meta/"+type+"/"+id+".json",as:Result.self){
+                    try Task.checkCancellation()
+                    guard Preferences.profile==owner,!Preferences.privateMode else{return}
+                    Shelf.shared.viewed(item.meta);seen.insert(id)
+                }
+            }
+            status="Imported \(seen.count) titles."
+        }catch{status=error.localizedDescription}
+    }
+}

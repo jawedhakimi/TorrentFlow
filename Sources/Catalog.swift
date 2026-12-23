@@ -6,6 +6,10 @@ struct Film: Codable, Identifiable, Equatable {
     struct Trailer:Codable,Equatable {let ytId:String?}
     var cast, director: [String]?
     var runtime: String?
+    var country,language,released:String?
+    struct Popularities:Codable,Equatable {let stremio:Double?}
+    var popularities:Popularities?
+    var popularity:Double {popularities?.stremio ?? 0}
     var trailerStreams:[Trailer]?
     var trailer:URL? {
         guard let id=trailerStreams?.compactMap({$0.ytId}).first(where:{$0.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil}) else{return nil}
@@ -48,14 +52,17 @@ struct Release: Decodable {
     enum CodingKeys:String,CodingKey {case name,title,infoHash,fileIdx,seeders,behaviorHints}
 
     static func ranked(_ items:[Release])->[Release] {
-        items.compactMap{ item -> Release? in
+        let wanted=UserDefaults.standard.string(forKey:"quality") ?? "Auto"
+        return items.compactMap{ item -> Release? in
             guard item.magnet != nil else{return nil}
             var result=item
-            result.rank=SourceRank(item)
+            if result.rank==nil {result.rank=SourceRank(item)}
             return result
         }.sorted{ left,right in
             guard let a=left.rank,let b=right.rank else{return false}
             if a.recommended != b.recommended {return a.recommended}
+            if (a.resolution==wanted) != (b.resolution==wanted) {return a.resolution==wanted}
+            if (a.seeds==0) != (b.seeds==0) {return b.seeds==0}
             return a.score>b.score
         }
     }

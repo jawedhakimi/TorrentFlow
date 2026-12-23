@@ -10,9 +10,20 @@
 
 ## Installation
 
-Open build/TorrentFlow-2.1.11-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
+Open build/TorrentFlow-2.2.0-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
 
 To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/standalone/TorrentFlow.app. The separate build.sh script produces a development build only.
+
+## Version 2.2
+
+Open Settings with Command and comma. The menu bar icon shows transfer rates and player controls even when the main window is closed.
+
+- **Playback** lets you choose a preferred resolution, audio and subtitle languages, and styling for imported and online text captions. Smart Pick can retry up to three alternate English sources after a stall. Health estimates use release listings. Temporary playback adjusts read-ahead between 2 and 32 MiB. In the last 90 seconds of an episode the player can prepare a local file or look up the next stream. A new remote transfer waits for Play Now or the countdown.
+- **Player** supports media keys, ten-second jumps by double-clicking either side, a sleep timer and skipping named opening or credits chapters. More opens a separate system player for Picture in Picture and AirPlay. Native playback and timeline thumbnails need AVFoundation-compatible media. Output routing also depends on the receiver and its ability to play the source. Close the system window to return to the built-in player. Edit key assignments in Shortcuts.
+- **Discovery** includes Trending by catalog popularity, Upcoming films, a US TV calendar, cast and director credits, related titles and For You suggestions based on local genres. Select the filter icon for year, minimum rating, language and country. Filters use loaded metadata and omit unknown values. Load more manually when using advanced filters or For You. Language lookups send IMDb IDs to Wikidata, which also supplies upcoming film dates and credits. Calendar requests use TVmaze. Results depend on provider coverage.
+- **Profiles** separate watchlists, collections, favorites, viewing progress and history locally. Settings and saved downloads are shared. Private viewing suppresses new history and watched marks. Network requests and saved transfers remain visible. Optional Trakt import reads up to 50 history entries using a client ID and personal access token. It deduplicates titles, resolves IDs with Cinemeta and records watched marks locally. It never uploads changes. The app does not save credentials.
+- **Transfers** controls folder organization, completion alerts, battery and VPN pause rules, and a temporary playback limit. The limit stops playback when polling detects the threshold. Disk use can exceed it. Cleanup targets marked temporary stream directories older than 24 hours. VPN monitoring polls system service state and can miss brief disconnections.
+- **Updates** includes Sparkle 2.11.1. To activate it, configure an HTTPS SUFeedURL and the matching Base64 SUPublicEDKey in Sources/Info.plist and publish signed appcast entries. This local build leaves both unset.
 
 ## Continue Watching
 
@@ -68,7 +79,7 @@ Choose Help → Keyboard Shortcuts from the Mac menu bar at any time. With the p
 | E / I | Now playing or statistics |
 | Esc | Cancel the countdown, close a panel or exit full screen |
 
-The bottom-right controls open Statistics, Playback speed, Subtitles, Audio tracks, Now playing, Fit or Fill, Full screen and More. Press F or double-click the video to toggle full screen. Escape exits full screen after closing any open panel. Press Z to switch between Fit (entire picture) and Fill (crop to window). Matching aspect ratios look the same in both modes. Space toggles playback and arrows skip ten seconds. Statistics measures verified bytes for the playing file. Playback speed ranges from 0.5× to 4×. The waveform and subtitle panels have independent delay controls in 0.1-second steps.
+The bottom-right controls open Statistics, Playback speed, Subtitles, Audio tracks, Now playing, Fit or Fill, Full screen and More. Press F or double-click the center of the video to toggle full screen. Escape exits full screen after closing any open panel. Press Z to switch between Fit (entire picture) and Fill (crop to window). Matching aspect ratios look the same in both modes. Space toggles playback and arrows skip ten seconds. Statistics measures verified bytes for the playing file. Playback speed ranges from 0.5× to 4×. The waveform and subtitle panels have independent delay controls in 0.1-second steps.
 
 Subtitles can come from the video, a UTF-8 SRT file or Find online. Press S and adjust Subtitle size from 50% to 200% in 5% steps. The default is 75%. This preference persists for embedded text, imported SRT and online subtitles. Bitmap subtitles and some styled tracks can have fixed sizes. The online action sends the title and episode IDs to OpenSubtitles via the Stremio add-on. Imported and online text supports size and position adjustments. Embedded tracks retain their own styling.
 
@@ -97,11 +108,14 @@ Install Apple command-line tools, Homebrew, and run these commands from this fol
     brew install libtorrent-rasterbar pkgconf
     bash build.sh
 
-Run bash Scripts/prepare-player.sh before the first Xcode build to fetch the checksum-verified framework. The shell builds do this automatically. VLCKit is distributed under LGPL 2.1. See https://code.videolan.org/videolan/VLCKit and the included license.
+Run `bash Scripts/prepare-player.sh && bash Scripts/prepare-updater.sh` before the first Xcode build to fetch both checksum-verified frameworks. The shell builds do this automatically. VLCKit is distributed under LGPL 2.1. See https://code.videolan.org/videolan/VLCKit and the included license.
 
 The included Xcode project uses the same sources and Homebrew paths. Regenerate with xcodegen generate after changing project.yml. The target minimum is macOS 15. Use dependencies compiled for your OS. The development build is ad hoc signed, unsandboxed, and dynamically linked to Homebrew libtorrent 2.1 and OpenSSL 4. It is not a portable or notarized distribution.
 
 ## Integration test
+
+Run `bash feature-test.sh` for local feature checks. Set FLOW_LIVE=1 to also query metadata providers. Run `bash stream-test.sh` with FFmpeg and the player dependencies for local playback, source replacement, cache removal, saving and episode tests. Keep the player window focused during keyboard tests.
+
 
 Run bash test.sh with Homebrew Python 3.15 and the libtorrent Python binding. The test uses temporary data and localhost ports 48976 and 48977. Discovery and router port mapping are disabled in the test. The test checks duplicate rejection, local transfer, resume after engine restart, and byte equality.
 

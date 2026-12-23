@@ -5,7 +5,13 @@ import Foundation
         let lib=Library()
         precondition(lib.jobs.isEmpty)
         let request=Transfer(source:CommandLine.arguments[1],folder:"unused",fileIndex:1)
-        lib.watch(request)
+        let stalled=Transfer(source:"magnet:?xt=urn:btih:1111111111111111111111111111111111111111",folder:"unused")
+        lib.watch(stalled,alternates:[Alternate(source:request.source,index:1,name:"Local fixture")])
+        guard let original=lib.stream else{fatalError("Missing initial stream")}
+        lib.fallbackFrom(original.id,seconds:7)
+        precondition(lib.pendingPosition==7 && lib.stream?.source==request.source && lib.alternatives.isEmpty)
+        precondition(!FileManager.default.fileExists(atPath:original.folder))
+        print("Source replacement retained the playback position and removed the old cache")
         guard let session=lib.stream else{fatalError("Could not start")}
         let limit=Date().addingTimeInterval(15)
         while Date()<limit && lib.snapshots[session.id]?.primary==nil {

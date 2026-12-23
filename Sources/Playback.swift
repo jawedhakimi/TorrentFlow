@@ -7,10 +7,24 @@ import UniformTypeIdentifiers
 final class Playback: NSObject, NSWindowDelegate {
     static let shared = Playback()
     weak var library:Library?
+    var sleepUntil:Date?
     private var listener:NWListener?
     private var clients:[NWConnection] = []
     private var window:NSWindow?
     private var player:MoviePlayer?
+    var position:Int {Int(player?.engine.time.intValue ?? 0)/1000}
+    func command(_ action:String){
+        guard let player else{return}
+        switch action {
+        case "play":if !player.engine.isPlaying {player.engine.play()}
+        case "pause":if player.engine.isPlaying {player.engine.pause()}
+        case "toggle":player.toggle()
+        case "back":player.back()
+        case "next":player.forward()
+        case "show":window?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        default:break
+        }
+    }
     private(set) var jobID=""
     private var file:Int32=0
     private var size=0
@@ -115,7 +129,7 @@ final class Playback: NSObject, NSWindowDelegate {
             if error != nil {c.cancel()}else{self?.pump(c,offset+data.count,end)}
         })
     }
-    func play(_ job:Transfer,_ stats:Stats,_ path:String,fail:@escaping(String)->Void){
+    func play(_ job:Transfer,_ stats:Stats,_ path:String,position:Int=0,fail:@escaping(String)->Void){
         guard let values=stats.media[path],values.count==2,values[1]>0 else{fail("Waiting for video metadata.");return}
         do {
             try start(id:job.id,index:Int32(values[0]),length:values[1],ext:URL(filePath:path).pathExtension.lowercased(),ready:{[weak self] url in
@@ -126,6 +140,11 @@ final class Playback: NSObject, NSWindowDelegate {
                 player.fileIndex=Int32(values[0])
                 player.fileSize=values[1]
                 player.configureHistory(WatchPoint(job:job,stats:stats,path:path,index:values[0],temporary:self.library?.stream?.id==job.id))
+                if self.library?.stream?.id==job.id,let lib=self.library,lib.pendingPosition>0 {
+                    player.resumeSeconds=lib.pendingPosition
+                    lib.pendingPosition=0
+                }
+                if position>0 {player.resumeSeconds=position}
                 self.player=player
                 let w=NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:450),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
                 self.window=w

@@ -6,6 +6,10 @@ targets:
     deploymentTarget: "15.0"
     sources: [Sources]
     dependencies:
+
+      - framework: build/vendor/Sparkle.framework
+        embed: true
+        codeSign: false
       - framework: build/vendor/VLCKit.framework
         embed: true
     settings:
