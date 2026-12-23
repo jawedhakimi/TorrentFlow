@@ -8,15 +8,13 @@ import AVKit
         Window("TorrentFlow",id:"main"){
             Dashboard(lib:library)
                 .frame(minWidth:850,minHeight:520)
-                .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){ _ in
-                    Playback.shared.stop()
-                    library.stopStream()
-                    library.save(true)
-                    shutdownEngine()
-                }
         }.defaultSize(width:1080,height:670)
         .commands { ShortcutHelpCommands() }
 
+        Settings {FlowSettings(lib:library)}
+        MenuBarExtra("TorrentFlow",systemImage:"arrow.down.circle"){
+            TransferMini(lib:library)
+        }.menuBarExtraStyle(.window)
         Window("Keyboard Shortcuts",id:"player-shortcuts"){
             VStack(alignment:.leading,spacing:16){
                 Label("Player shortcuts",systemImage:"keyboard").font(.title2.bold())
@@ -48,8 +46,9 @@ struct Dashboard:View {
     @ViewState private var vpn=false
     @ViewState private var limits = false
     @AppStorage("destination") var destination = URL.downloadsDirectory.path
-    let browse = ["Discover","Movies","TV Shows","Watchlist"]
-    let browseIcons = ["sparkles.tv","film","tv","bookmark"]
+    @AppStorage("profile") var profile="Default"
+    let browse = ["Discover","Movies","TV Shows","Trending","Upcoming","Calendar","For You","Watchlist","Collections","History","Downloaded"]
+    let browseIcons = ["sparkles.tv","film","tv","chart.line.uptrend.xyaxis","clock","calendar","sparkles","bookmark","heart","clock.arrow.circlepath","externaldrive"]
     let groups = ["All transfers","Downloads","Seeding","Paused","Scheduled"]
     let icons = ["tray.full","arrow.down.circle","arrow.up.circle","pause.circle","clock"]
     var current:Transfer? {lib.jobs.first{$0.id == selected}}
@@ -90,6 +89,8 @@ struct Dashboard:View {
     var sidebar:some View {
         ScrollView{
             VStack(alignment:.leading,spacing:2){
+                SettingsLink {Label(profile,systemImage:"person.circle")}.buttonStyle(.plain)
+                if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.orange).font(.caption)}
                 Text("Watch").font(.caption.bold()).foregroundStyle(.secondary)
                 ForEach(browse,id:\.self){name in destinationRow(name,browseIcons[browse.firstIndex(of:name)!],name)}
                 Text("Library").font(.caption.bold()).foregroundStyle(.secondary).padding(.top,10)
@@ -212,7 +213,10 @@ struct Dashboard:View {
         NavigationSplitView {sidebar} detail:{
             HStack(spacing:0){
                 if let section, browse.contains(section) {
-                    Cinema(page:section,query:query,folder:destination,watch:lib.watch,resume:lib.resumeVideo,season:addSeason){ job in draft=job }
+                    if section=="Downloaded" {DownloadedLibrary(lib:lib,query:query)}
+                    else {
+                        Cinema(page:section,query:query,folder:destination,watch:{lib.watch($0,alternates:$1)},resume:lib.resumeVideo,season:addSeason){ job in draft=job }.id(profile)
+                    }
                 } else {
                 queue.frame(minWidth:360)
                 if let j = current {
@@ -228,12 +232,15 @@ struct Dashboard:View {
         .onChange(of:lib.snapshots[selected ?? ""]?.complete){_,done in
             if done==true && section==groups[1] && visible.isEmpty {section=groups[0]}
         }
+        .onAppear{_=Releases.shared}
+        .onChange(of:profile){_,_ in
+            section="Discover";query=""
+        }
         .onOpenURL{url in add(url.isFileURL ? url.path : url.absoluteString)}
-        .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()){_ in lib.tick()}
         .sheet(item:$draft){j in
             Editor(job:j,editing:lib.jobs.contains{$0.id==j.id}){ job in
                 if lib.jobs.contains(where:{$0.id==job.id}) {lib.update(job)}
-                else if lib.add(job){destination=job.folder;section=job.paused || job.waiting ? groups[0] : groups[1];query="";selected=job.id}
+                else if lib.add(job){if job.film==nil || !UserDefaults.standard.bool(forKey:"organize"){destination=job.folder};section=job.paused || job.waiting ? groups[0] : groups[1];query="";selected=job.id}
                 draft=nil
             }
         }
@@ -254,4 +261,3 @@ struct Dashboard:View {
         } message:{Text(lib.message ?? "")}
     }
 }
-typealias ViewState<Value> = SwiftUI.State<Value>

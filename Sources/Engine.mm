@@ -8,6 +8,8 @@
 #include <map>
 #include <set>
 #include <libtorrent/alert_types.hpp>
+static int readAheadBytes=4194304;
+void readAheadMB(int mb){readAheadBytes=std::clamp(mb,2,32)*1048576;}
 static std::set<std::string> streaming;
 static std::unique_ptr<lt::session> engine;
 static std::map<std::string,lt::torrent_handle> jobs;
@@ -181,7 +183,7 @@ NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
         // plus a small lookahead. Persistent transfers keep normal priorities.
         if(status.flags & lt::torrent_flags::upload_mode && streaming.count(key.UTF8String)){
             std::vector<lt::download_priority_t> priorities(ti->num_pieces(),lt::dont_download);
-            int ahead=std::max(2,4194304/fs.piece_length());
+            int ahead=std::max(2,readAheadBytes/fs.piece_length());
             for(int n=piece;n<=std::min(last,piece+ahead);++n)priorities[n]=lt::default_priority;
             priorities[last]=lt::default_priority;
             h.prioritize_pieces(priorities);
@@ -190,7 +192,7 @@ NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
         if(streaming.count(key.UTF8String) && (!present(piece) ||
            (piece+1<=last && !present(piece+1)))){
             if(!(status.flags & lt::torrent_flags::upload_mode)){
-                int ahead=std::max(2,4194304/fs.piece_length());
+                int ahead=std::max(2,readAheadBytes/fs.piece_length());
                 std::vector<std::pair<lt::piece_index_t,lt::download_priority_t>> range;
                 for(int n=piece;n<=std::min(last,piece+ahead);++n)
                     range.emplace_back(lt::piece_index_t{n},lt::default_priority);

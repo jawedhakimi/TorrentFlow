@@ -76,11 +76,41 @@ final class Library:ObservableObject {
     private(set) var saveError=""
     private var launched=false
     private var active = Set<String>()
+    var activeIDs:Set<String> {active}
+    var verifiedVPN=""
+    var checkingVPN=false
+    @Published var blocked=""
+    var alternatives=[Alternate]()
+    var pendingPosition=0
+    var startedWatching=Date()
+    var announced=Set<String>()
+    private var ticker:Timer?
+    private var termination:NSObjectProtocol?
+    deinit {
+        ticker?.invalidate()
+        if let termination {NotificationCenter.default.removeObserver(termination)}
+    }
     private var ticks = 0
     private let index = storage.appending(path:"library.json")
     private var writable = false
     init(){
         Playback.shared.library=self
+        #if !SESSION_TEST
+        let timer=Timer(timeInterval:1,repeats:true){[weak self] _ in self?.tick()}
+        RunLoop.main.add(timer,forMode:.common)
+        ticker=timer
+        termination=NotificationCenter.default.addObserver(forName:NSApplication.willTerminateNotification,object:nil,queue:.main){[weak self] _ in
+            self?.ticker?.invalidate()
+            Playback.shared.stop()
+            self?.stopStream()
+            self?.save(true)
+            shutdownEngine()
+        }
+        #endif
+        monitorPolicy()
+        #if !SESSION_TEST
+        StreamCache.clean(excluding:nil)
+        #endif
         do {
             try FileManager.default.createDirectory(at:storage,withIntermediateDirectories:true)
             if FileManager.default.fileExists(atPath:index.path) {
@@ -98,13 +128,13 @@ final class Library:ObservableObject {
     }
     @discardableResult func restore(_ job:Transfer)->Bool {
         if active.isEmpty { bandwidth(rate(down),rate(up)) }
-        let err = startPack(job.id,job.source,job.folder,job.resume.path,job.paused || job.waiting,job.indices,stream?.id==job.id)
+        let err = startPack(job.id,job.source,job.folder,job.resume.path,job.paused || job.waiting || !blocked.isEmpty,job.indices,stream?.id==job.id)
         guard err.isEmpty else {
             snapshots[job.id] = Stats(data:["error":err])
             return false
         }
         active.insert(job.id)
-        job.apply()
+        if blocked.isEmpty {job.apply()} else {controlTask(job.id,true,0,0,false)}
         refresh(job)
         return true
     }
@@ -126,7 +156,7 @@ final class Library:ObservableObject {
     func update(_ job:Transfer){
         guard let i = jobs.firstIndex(where:{$0.id == job.id}) else {return}
         jobs[i] = job
-        if active.contains(job.id) { job.apply() } else { restore(job) }
+        if active.contains(job.id) { if blocked.isEmpty {job.apply()} } else { restore(job) }
         save()
     }
     func remove(_ job:Transfer){
@@ -153,9 +183,16 @@ final class Library:ObservableObject {
     func refresh(_ j:Transfer){
         var data=pollTask(j.id)
         if let name=j.displayName {data["name"]=name}
-        snapshots[j.id]=Stats(data:data)
+        let stats=Stats(data:data)
+        if let prior=snapshots[j.id],!prior.files.isEmpty,!prior.complete,stats.complete,stream?.id != j.id,announced.insert(j.id).inserted {
+            Preferences.notify(stats.name)
+        }
+        snapshots[j.id]=stats
     }
-    func watch(_ request:Transfer){
+    func watch(_ request:Transfer){watch(request,alternates:[],position:0)}
+    func watch(_ request:Transfer,alternates:[Alternate],position:Int=0){
+        monitorPolicy()
+        guard blocked.isEmpty else {message=blocked;return}
         guard saving==nil else{message="Wait for the current video to move.";return}
         saveError=""
         stopStream()
@@ -163,14 +200,19 @@ final class Library:ObservableObject {
             guard !existing.waiting, !existing.paused || stats.complete else {message="Resume this transfer in your library first.";return}
             let path=request.fileIndex.map{index in stats.files.first{stats.media[$0]?.first==index}} ?? stats.primary
             guard let path else {message="This torrent is already active. Check its selected files in All transfers.";return}
-            Playback.shared.play(existing,stats,path){[weak self] in self?.message=$0}
+            Playback.shared.play(existing,stats,path,position:position){[weak self] in self?.message=$0}
             return
         }
+        alternatives=alternates
+        startedWatching=Date()
+        pendingPosition=position
+        readAheadMB(4)
         var job=request
         job.id="watch-"+UUID().uuidString
         let dir=FileManager.default.temporaryDirectory.appending(path:"TorrentFlow-"+job.id)
         do {try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])}
         catch {message=error.localizedDescription;return}
+        StreamCache.mark(dir)
         job.folder=dir.path
         stream=job
         streamingStatus="Finding peers…"
@@ -197,7 +239,7 @@ final class Library:ObservableObject {
         stream=nil
         launched=false
         jobs.insert(job,at:0)
-        job.apply()
+        if blocked.isEmpty {job.apply()} else {controlTask(job.id,true,0,0,false)}
         refresh(job)
         save(true)
         let dir=FileManager.default.temporaryDirectory.appending(path:"TorrentFlow-"+job.id)
@@ -224,6 +266,14 @@ final class Library:ObservableObject {
         if launched && Playback.shared.jobID != job.id {stopStream();return}
         refresh(job)
         guard let stats=snapshots[job.id] else{return}
+        let bytesReceived=(stats.data["verified"] as? [String:Int])?.values.reduce(0,+) ?? stats.value("done")
+        if Preferences.limit>0 && bytesReceived/1073741824>=Preferences.limit {
+            message="Temporary cache limit reached. Increase the limit in Settings or download the video."
+            stopStream();return
+        }
+        if (!launched && Date().timeIntervalSince(startedWatching)>25 || !stats.error.isEmpty) && !alternatives.isEmpty && Preferences.fallback {
+            fallbackFrom(job.id,seconds:Playback.shared.position);return
+        }
         if !stats.error.isEmpty {message=stats.error;stopStream();return}
         streamingStatus="Finding video · "+String(stats.value("peers"))+" peers · "+bytes(stats.value("down"))+"/s"
         guard let path=stats.primary else {
@@ -240,6 +290,7 @@ final class Library:ObservableObject {
         }
     }
     func tick(){
+        monitorPolicy()
         updateStream()
         for var j in jobs {
             if let date = j.scheduled, date <= Date() { j.scheduled = nil; update(j) }
@@ -287,14 +338,19 @@ struct WatchPoint:Codable,Identifiable {
 
 final class ViewingHistory:ObservableObject {
     static let shared=ViewingHistory()
+    func reload(){
+        url=storage.appending(path:"continue-watching"+Preferences.suffix+".json")
+        items=(try? JSONDecoder().decode([WatchPoint].self,from:Data(contentsOf:url))) ?? []
+    }
+    func clear(){save([])}
     @Published private(set) var items:[WatchPoint]
-    private let url:URL
-    init(url:URL=storage.appending(path:"continue-watching.json")){
+    private var url:URL
+    init(url:URL=storage.appending(path:"continue-watching"+Preferences.suffix+".json")){
         self.url=url
         items=(try? JSONDecoder().decode([WatchPoint].self,from:Data(contentsOf:url))) ?? []
     }
     func record(_ point:WatchPoint){
-        guard point.seconds>0 else{return}
+        guard !Preferences.privateMode,point.seconds>0 else{return}
         if items.first?.id==point.id && items.first?.seconds==point.seconds {return}
         save([point]+items.filter{$0.id != point.id}.prefix(49))
     }

@@ -14,6 +14,7 @@ void forgetTask(NSString *key);
 void bandwidth(int down,int up);
 NSData * _Nullable videoChunk(NSString *key, int index, int64_t offset, int count);
 void shutdownEngine(void);
+void readAheadMB(int mb);
 NS_ASSUME_NONNULL_END
 
 #ifdef __cplusplus

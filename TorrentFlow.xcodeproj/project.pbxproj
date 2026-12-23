@@ -10,15 +10,21 @@
 		0EE85933F5C27875E8AF4BDF /* Playback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F97FDCF450256BABA424A2CC /* Playback.swift */; };
 		1D8A653228EBC3ABC4C0FFED /* MoviePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6823C88F403C835721B7219 /* MoviePlayer.swift */; };
 		25B8DA3BE55F8717566AF7D1 /* VLCKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7FBC68B963A2A683A41B46D1 /* VLCKit.framework */; };
+		27C186E4BB37BBADC9A4561D /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 720CE0E9C1700E1DEC5E0B72 /* Settings.swift */; };
+		2946E5C49D33801D5FD727F2 /* Discovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 185F089EEA9D457AAE74DEC9 /* Discovery.swift */; };
 		2AA27E9FDD5E8FF7959CA890 /* VLCKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 7FBC68B963A2A683A41B46D1 /* VLCKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		2BBD551038F51CF2375D6010 /* Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2956EC7F5C780775A8001245 /* Catalog.swift */; };
 		5BA825BCDBA2187F4B83CDA8 /* Season.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A05101B948CF981CB65C28 /* Season.swift */; };
+		5ECA83F9F31659D23BA8BC02 /* PlayerExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 946B2D3943F5624AC15C74E1 /* PlayerExtras.swift */; };
 		5F6474F7FAB099C17601B9E4 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0ABC906CC333743841CD74C /* App.swift */; };
+		6DD1FF47D3F4282C48F91555 /* Sparkle.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4357481C0F8008FBE2FA3AC4 /* Sparkle.framework */; };
 		7B7F6CF48A37B57C6CD83D94 /* Engine.mm in Sources */ = {isa = PBXBuildFile; fileRef = 1FA6DD3D2D09B2D758A820C8 /* Engine.mm */; };
+		878A22C4FAAB4FB8C6BDD006 /* Sparkle.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 4357481C0F8008FBE2FA3AC4 /* Sparkle.framework */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BA39D21805AAC8F954ED3457 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55E8E799C1E7CCC9814F91FE /* Library.swift */; };
 		BC5AA5674F554348C06757F5 /* Details.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FD3D3D2B2B64DD8157F6F2B /* Details.swift */; };
 		C0A1B27508422F8FAFDFE784 /* Cinema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67519DEF0B1ED13DB80CBD06 /* Cinema.swift */; };
 		D2DD60FB424F0D38734ADBCD /* VPN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631E72818AC38749753E620F /* VPN.swift */; };
+		E84F0090AC57D8658A463F35 /* Features.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD019A7DD74FA930FA78448 /* Features.swift */; };
 		EDA038C7F190FA0171E60864 /* TorrentFlow.icns in Resources */ = {isa = PBXBuildFile; fileRef = DA633ED07128D8A41C5830DC /* TorrentFlow.icns */; };
 /* End PBXBuildFile section */
 
@@ -29,6 +35,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				878A22C4FAAB4FB8C6BDD006 /* Sparkle.framework in Embed Frameworks */,
 				2AA27E9FDD5E8FF7959CA890 /* VLCKit.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
@@ -38,13 +45,18 @@
 
 /* Begin PBXFileReference section */
 		0A67DF22CE92E4715A2C88C6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		185F089EEA9D457AAE74DEC9 /* Discovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Discovery.swift; sourceTree = "<group>"; };
 		1FA6DD3D2D09B2D758A820C8 /* Engine.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Engine.mm; sourceTree = "<group>"; };
 		2956EC7F5C780775A8001245 /* Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
+		4357481C0F8008FBE2FA3AC4 /* Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Sparkle.framework; path = build/vendor/Sparkle.framework; sourceTree = "<group>"; };
 		4FD3D3D2B2B64DD8157F6F2B /* Details.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Details.swift; sourceTree = "<group>"; };
 		55E8E799C1E7CCC9814F91FE /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		631E72818AC38749753E620F /* VPN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPN.swift; sourceTree = "<group>"; };
 		67519DEF0B1ED13DB80CBD06 /* Cinema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cinema.swift; sourceTree = "<group>"; };
+		720CE0E9C1700E1DEC5E0B72 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		7FBC68B963A2A683A41B46D1 /* VLCKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = VLCKit.framework; path = build/vendor/VLCKit.framework; sourceTree = "<group>"; };
+		946B2D3943F5624AC15C74E1 /* PlayerExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerExtras.swift; sourceTree = "<group>"; };
+		9BD019A7DD74FA930FA78448 /* Features.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features.swift; sourceTree = "<group>"; };
 		A511E1D7E6E91A34E02CA803 /* Bridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Bridge.h; sourceTree = "<group>"; };
 		C0DCAAE3E19068145CCB3C01 /* TorrentFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TorrentFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C6823C88F403C835721B7219 /* MoviePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoviePlayer.swift; sourceTree = "<group>"; };
@@ -59,6 +71,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6DD1FF47D3F4282C48F91555 /* Sparkle.framework in Frameworks */,
 				25B8DA3BE55F8717566AF7D1 /* VLCKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -78,6 +91,7 @@
 		8D376BDAE9BC3D99A4F49632 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				4357481C0F8008FBE2FA3AC4 /* Sparkle.framework */,
 				7FBC68B963A2A683A41B46D1 /* VLCKit.framework */,
 			);
 			name = Frameworks;
@@ -91,12 +105,16 @@
 				2956EC7F5C780775A8001245 /* Catalog.swift */,
 				67519DEF0B1ED13DB80CBD06 /* Cinema.swift */,
 				4FD3D3D2B2B64DD8157F6F2B /* Details.swift */,
+				185F089EEA9D457AAE74DEC9 /* Discovery.swift */,
 				1FA6DD3D2D09B2D758A820C8 /* Engine.mm */,
+				9BD019A7DD74FA930FA78448 /* Features.swift */,
 				0A67DF22CE92E4715A2C88C6 /* Info.plist */,
 				55E8E799C1E7CCC9814F91FE /* Library.swift */,
 				C6823C88F403C835721B7219 /* MoviePlayer.swift */,
 				F97FDCF450256BABA424A2CC /* Playback.swift */,
+				946B2D3943F5624AC15C74E1 /* PlayerExtras.swift */,
 				F0A05101B948CF981CB65C28 /* Season.swift */,
+				720CE0E9C1700E1DEC5E0B72 /* Settings.swift */,
 				DA633ED07128D8A41C5830DC /* TorrentFlow.icns */,
 				631E72818AC38749753E620F /* VPN.swift */,
 			);
@@ -184,11 +202,15 @@
 				2BBD551038F51CF2375D6010 /* Catalog.swift in Sources */,
 				C0A1B27508422F8FAFDFE784 /* Cinema.swift in Sources */,
 				BC5AA5674F554348C06757F5 /* Details.swift in Sources */,
+				2946E5C49D33801D5FD727F2 /* Discovery.swift in Sources */,
 				7B7F6CF48A37B57C6CD83D94 /* Engine.mm in Sources */,
+				E84F0090AC57D8658A463F35 /* Features.swift in Sources */,
 				BA39D21805AAC8F954ED3457 /* Library.swift in Sources */,
 				1D8A653228EBC3ABC4C0FFED /* MoviePlayer.swift in Sources */,
 				0EE85933F5C27875E8AF4BDF /* Playback.swift in Sources */,
+				5ECA83F9F31659D23BA8BC02 /* PlayerExtras.swift in Sources */,
 				5BA825BCDBA2187F4B83CDA8 /* Season.swift in Sources */,
+				27C186E4BB37BBADC9A4561D /* Settings.swift in Sources */,
 				D2DD60FB424F0D38734ADBCD /* VPN.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
