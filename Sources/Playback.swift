@@ -1,15 +1,16 @@
 import Network
-import AVKit
+import AppKit
 import UniformTypeIdentifiers
 
 // One random, loopback-only URL per playback session. Neither the file
 // path nor the torrent ID is accepted from a network request.
 final class Playback: NSObject, NSWindowDelegate {
     static let shared = Playback()
+    weak var library:Library?
     private var listener:NWListener?
     private var clients:[NWConnection] = []
     private var window:NSWindow?
-    private var player:AVPlayer?
+    private var player:MoviePlayer?
     private(set) var jobID=""
     private var file:Int32=0
     private var size=0
@@ -17,7 +18,6 @@ final class Playback: NSObject, NSWindowDelegate {
     private var mime=""
     private var lastActivity=Date()
     private var timer:Timer?
-    var vlc:URL? {NSWorkspace.shared.urlForApplication(withBundleIdentifier:"org.videolan.vlc")}
     func stop(){
         listener?.cancel()
         listener=nil
@@ -25,7 +25,7 @@ final class Playback: NSObject, NSWindowDelegate {
         clients=[]
         timer?.invalidate()
         timer=nil
-        player?.pause()
+        player?.stop()
         player=nil
         window?.delegate=nil
         window?.close()
@@ -115,32 +115,30 @@ final class Playback: NSObject, NSWindowDelegate {
             if error != nil {c.cancel()}else{self?.pump(c,offset+data.count,end)}
         })
     }
-    func play(_ job:Transfer,_ stats:Stats,_ path:String,external:Bool,fail:@escaping(String)->Void){
+    func play(_ job:Transfer,_ stats:Stats,_ path:String,fail:@escaping(String)->Void){
         guard let values=stats.media[path],values.count==2,values[1]>0 else{fail("Waiting for video metadata.");return}
         do {
             try start(id:job.id,index:Int32(values[0]),length:values[1],ext:URL(filePath:path).pathExtension.lowercased(),ready:{[weak self] url in
                 guard let self else{return}
-                if external {
-                    guard let vlc=self.vlc else{self.stop();fail("Install VLC to play this format.");return}
-                    NSWorkspace.shared.open([url],withApplicationAt:vlc,configuration:.init()){_,error in
-                        if let error {DispatchQueue.main.async{fail(error.localizedDescription)}}
-                    }
-                    return
-                }
-                let view=AVPlayerView()
-                let player=AVPlayer(url:url)
-                view.player=player
+                let player=MoviePlayer()
+                player.library=self.library
+                player.transferID=job.id
+                player.fileIndex=Int32(values[0])
+                player.fileSize=values[1]
+                player.configureHistory(WatchPoint(job:job,stats:stats,path:path,index:values[0],temporary:self.library?.stream?.id==job.id))
                 self.player=player
                 let w=NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:450),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
                 self.window=w
                 w.isReleasedWhenClosed=false
                 w.title=stats.name
                 w.delegate=self
-                w.contentView=view
+                w.contentViewController=player
+                w.setContentSize(NSSize(width:900,height:540))
+                w.contentMinSize=NSSize(width:650,height:360)
+                w.collectionBehavior.insert(.fullScreenPrimary)
                 w.center()
                 w.makeKeyAndOrderFront(nil)
-                player.automaticallyWaitsToMinimizeStalling=false
-                player.playImmediately(atRate:1)
+                player.open(url)
             },fail:fail)
         }catch{fail(error.localizedDescription)}
     }

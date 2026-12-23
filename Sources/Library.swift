@@ -19,6 +19,7 @@ struct Transfer: Identifiable, Codable, Equatable {
     var scheduled:Date?
     var fileIndex:Int?
     var pack:[Int]?
+    var episodeIDs:[Int:String]?
     var indices:[NSNumber] {(pack ?? fileIndex.map{[$0]} ?? []).map{NSNumber(value:$0)}}
     var displayName:String?
     var film:Film?
@@ -35,6 +36,19 @@ struct Stats {
     static func native(_ path:String)->Bool {["mp4","m4v","mov","mp3","m4a"].contains(URL(filePath:path).pathExtension.lowercased())}
     static func video(_ path:String)->Bool {["mp4","m4v","mov","mkv","avi","webm","ts","m2ts","mpg","mpeg","wmv","flv"].contains(URL(filePath:path).pathExtension.lowercased())}
     var primary:String? {files.filter(Self.video).max{(media[$0]?.last ?? 0)<(media[$1]?.last ?? 0)}}
+    func downloadURL(_ job:Transfer,index:Int?=nil)->URL? {
+        guard complete else{return nil}
+        let preferred=(index ?? job.fileIndex).flatMap{target in files.first{media[$0]?.first==target}}
+        guard let path=preferred ?? primary ?? files.first else{return nil}
+        return URL(filePath:job.folder,directoryHint:.isDirectory).appending(path:path)
+    }
+    func revealDownload(_ job:Transfer,index:Int?=nil){
+        if let url=downloadURL(job,index:index),FileManager.default.fileExists(atPath:url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.selectFile(nil,inFileViewerRootedAtPath:job.folder)
+        }
+    }
     var name:String { (data["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Retrieving metadata…" }
     var error:String { data["error"] as? String ?? "" }
     var complete:Bool { data["complete"] as? Bool == true }
@@ -58,12 +72,15 @@ final class Library:ObservableObject {
     @Published var up = UserDefaults.standard.integer(forKey:"up")
     @Published var stream:Transfer?
     @Published var streamingStatus=""
+    private(set) var saving:Transfer?
+    private(set) var saveError=""
     private var launched=false
     private var active = Set<String>()
     private var ticks = 0
     private let index = storage.appending(path:"library.json")
     private var writable = false
     init(){
+        Playback.shared.library=self
         do {
             try FileManager.default.createDirectory(at:storage,withIntermediateDirectories:true)
             if FileManager.default.fileExists(atPath:index.path) {
@@ -114,6 +131,7 @@ final class Library:ObservableObject {
     }
     func remove(_ job:Transfer){
         if Playback.shared.jobID==job.id {Playback.shared.stop()}
+        ViewingHistory.shared.forgetTransfer(job.id)
         forgetTask(job.id)
         active.remove(job.id)
         snapshots[job.id] = nil
@@ -138,12 +156,14 @@ final class Library:ObservableObject {
         snapshots[j.id]=Stats(data:data)
     }
     func watch(_ request:Transfer){
+        guard saving==nil else{message="Wait for the current video to move.";return}
+        saveError=""
         stopStream()
         if let existing=jobs.first(where:{$0.source==request.source}),let stats=snapshots[existing.id] {
             guard !existing.waiting, !existing.paused || stats.complete else {message="Resume this transfer in your library first.";return}
             let path=request.fileIndex.map{index in stats.files.first{stats.media[$0]?.first==index}} ?? stats.primary
             guard let path else {message="This torrent is already active. Check its selected files in All transfers.";return}
-            Playback.shared.play(existing,stats,path,external:!Stats.native(path)){[weak self] in self?.message=$0}
+            Playback.shared.play(existing,stats,path){[weak self] in self?.message=$0}
             return
         }
         var job=request
@@ -156,7 +176,35 @@ final class Library:ObservableObject {
         streamingStatus="Finding peers…"
         if !restore(job){message=snapshots[job.id]?.error;stopStream()}
     }
+    func keep(_ id:String,index:Int32,folder:URL){
+        guard writable, saving==nil, var job=stream,job.id==id else {
+            saveError="The stream cannot be saved right now.";return
+        }
+        job.folder=folder.path
+        job.fileIndex=Int(index)
+        job.pack=nil
+        job.sequential=true
+        saveError=keepVideo(id,index,job.folder)
+        if saveError.isEmpty {saving=job}
+    }
+    func finishMove(){
+        guard let job=saving else{return}
+        let result=moveResult(job.id)
+        if result=="pending" {return}
+        saving=nil
+        guard result.isEmpty else {saveError=result;return}
+        let temp=stream?.folder
+        stream=nil
+        launched=false
+        jobs.insert(job,at:0)
+        job.apply()
+        refresh(job)
+        save(true)
+        let dir=FileManager.default.temporaryDirectory.appending(path:"TorrentFlow-"+job.id)
+        if temp==dir.path {try? FileManager.default.removeItem(at:dir)}
+    }
     func stopStream(){
+        guard saving==nil else{return}
         guard let job=stream else{return}
         if Playback.shared.jobID==job.id {Playback.shared.stop()}
         forgetTask(job.id)
@@ -171,11 +219,13 @@ final class Library:ObservableObject {
         }
     }
     func updateStream(){
+        if saving != nil {finishMove();return}
         guard let job=stream else{return}
         if launched && Playback.shared.jobID != job.id {stopStream();return}
         refresh(job)
         guard let stats=snapshots[job.id] else{return}
         if !stats.error.isEmpty {message=stats.error;stopStream();return}
+        streamingStatus="Finding video · "+String(stats.value("peers"))+" peers · "+bytes(stats.value("down"))+"/s"
         guard let path=stats.primary else {
             if !stats.files.isEmpty {message="No playable video in the selected source.";stopStream()}
             return
@@ -183,7 +233,7 @@ final class Library:ObservableObject {
         streamingStatus="Streaming · "+bytes(stats.value("down"))+"/s"
         guard !launched else{return}
         launched=true
-        Playback.shared.play(job,stats,path,external:!Stats.native(path)){[weak self] error in
+        Playback.shared.play(job,stats,path){[weak self] error in
             guard self?.stream?.id==job.id else{return}
             self?.message=error
             self?.stopStream()
@@ -200,4 +250,86 @@ final class Library:ObservableObject {
         if ticks % 30 == 0 { save(true) }
     }
     func total(_ key:String)->Int { snapshots.values.reduce(0){$0+$1.value(key)} }
+}
+
+struct WatchPoint:Codable,Identifiable {
+    let id:String
+    let jobID:String
+    let magnet:String?
+    let index:Int
+    let film:Film?
+    let title:String
+    let episode:String?
+    var seconds:Int
+    var duration:Int
+
+    init(job:Transfer,stats:Stats,path:String,index:Int,temporary:Bool) {
+        let hash=stats.data["hash"] as? String ?? ""
+        id=(hash.isEmpty ? job.id : hash)+"#"+String(index)
+        jobID=job.id
+        magnet=temporary && job.source.hasPrefix("magnet:?") ? job.source : nil
+        self.index=index
+        film=job.film
+        let single=stats.files.filter(Stats.video).count==1
+        let filename=URL(filePath:path).deletingPathExtension().lastPathComponent
+        episode=job.episodeIDs?[index] ?? Self.parseEpisode(single ? (job.displayName ?? "")+" "+path : path)
+        title=job.film?.name ?? (single ? job.displayName : nil) ?? filename
+        seconds=0
+        duration=0
+    }
+
+    static func parseEpisode(_ value:String)->String? {
+        let pattern="(?i)s([0-9]{1,3})[ ._-]*e([0-9]{1,4})"
+        guard let regex=try? NSRegularExpression(pattern:pattern),let match=regex.firstMatch(in:value,range:NSRange(value.startIndex...,in:value)),let a=Range(match.range(at:1),in:value),let b=Range(match.range(at:2),in:value),let s=Int(value[a]),let e=Int(value[b]) else{return nil}
+        return "\(s):\(e)"
+    }
+}
+
+final class ViewingHistory:ObservableObject {
+    static let shared=ViewingHistory()
+    @Published private(set) var items:[WatchPoint]
+    private let url:URL
+    init(url:URL=storage.appending(path:"continue-watching.json")){
+        self.url=url
+        items=(try? JSONDecoder().decode([WatchPoint].self,from:Data(contentsOf:url))) ?? []
+    }
+    func record(_ point:WatchPoint){
+        guard point.seconds>0 else{return}
+        if items.first?.id==point.id && items.first?.seconds==point.seconds {return}
+        save([point]+items.filter{$0.id != point.id}.prefix(49))
+    }
+    func remove(_ id:String){
+        if items.contains(where:{$0.id==id}) {save(items.filter{$0.id != id})}
+    }
+    func forgetTransfer(_ id:String){
+        save(items.filter{$0.jobID != id})
+    }
+    private func save(_ points:[WatchPoint]){
+        items=points
+        do {try JSONEncoder().encode(points).write(to:url,options:.atomic)}
+        catch {NSLog("Unable to save playback history: %@",error.localizedDescription)}
+    }
+}
+
+extension Library {
+    func resumeVideo(_ point:WatchPoint){
+        if let job=jobs.first(where:{$0.id==point.jobID || $0.source==point.magnet}) {
+            guard let stats=snapshots[job.id],let path=stats.files.first(where:{stats.media[$0]?.first==point.index}),
+                  stats.complete || (!job.paused && !job.waiting) else {
+                message="Resume the transfer or wait for its file list, then try again."
+                return
+            }
+            Playback.shared.play(job,stats,path){[weak self] in self?.message=$0}
+        } else if let magnet=point.magnet {
+            var job=Transfer(source:magnet,folder:"",sequential:true,fileIndex:point.index)
+            job.film=point.film
+            job.displayName=point.title
+            if let episode=point.episode {
+                job.episodeIDs=[point.index:episode]
+                job.displayName=point.title+" · S"+episode.replacingOccurrences(of:":",with:" E")
+            }
+            job.tag=point.film?.type=="series" ? "TV Shows":"Movies"
+            watch(job)
+        } else {message="This transfer is no longer available."}
+    }
 }

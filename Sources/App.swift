@@ -15,6 +15,26 @@ import AVKit
                     shutdownEngine()
                 }
         }.defaultSize(width:1080,height:670)
+        .commands { ShortcutHelpCommands() }
+
+        Window("Keyboard Shortcuts",id:"player-shortcuts"){
+            VStack(alignment:.leading,spacing:16){
+                Label("Player shortcuts",systemImage:"keyboard").font(.title2.bold())
+                Text("Use these keys while the video player is active.").foregroundStyle(.secondary)
+                Divider()
+                PlayerShortcutList()
+            }.padding(24).frame(width:490)
+        }.windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+    }
+}
+
+private struct ShortcutHelpCommands:Commands {
+    @Environment(\.openWindow) private var openWindow
+    var body:some Commands {
+        CommandGroup(after:.help){
+            Button("Keyboard Shortcuts"){openWindow(id:"player-shortcuts")}
+        }
     }
 }
 
@@ -37,7 +57,7 @@ struct Dashboard:View {
     func matches(_ j:Transfer,_ group:String)->Bool {
         switch group {
         case groups[0]:return true
-        case groups[1]:return !j.paused && !j.waiting && !stats(j).complete
+        case groups[1]:return !j.waiting && !stats(j).complete
         case groups[2]:return !j.paused && !j.waiting && stats(j).complete
         case groups[3]:return j.paused
         case groups[4]:return j.waiting
@@ -98,12 +118,33 @@ struct Dashboard:View {
                 if let stream=lib.stream {
                     Text(stream.displayName ?? "Streaming").lineLimit(1)
                     Text(lib.streamingStatus).font(.caption)
-                    Button("Stop streaming"){lib.stopStream()}
+                    Button("Stop streaming"){lib.stopStream()}.disabled(lib.saving != nil)
                 }
                 Button("VPN…",systemImage:"network"){vpn=true}
                 Button("Bandwidth limits…"){limits=true}.padding(.top,6)
             }.monospacedDigit().frame(maxWidth:.infinity,alignment:.leading).padding()
         }
+    }
+    func rowActions(_ j:Transfer,_ s:Stats)->some View {
+        let resume=j.paused || j.waiting
+        return HStack(spacing:5){
+            if let path=s.primary {
+                Button(s.complete ? "Play" : "Watch now",systemImage:"play.fill"){
+                    selected=j.id
+                    Playback.shared.play(j,s,path){lib.message=$0}
+                }.disabled(j.waiting || (j.paused && !s.complete))
+            }
+            if s.complete {
+                Button("Go to file",systemImage:"folder"){s.revealDownload(j)}
+                    .help("Reveal the downloaded file in Finder")
+            }
+            Spacer(minLength:0)
+            Button(resume ? "Resume":"Pause",systemImage:resume ? "arrow.down.circle.fill":"pause.fill"){
+                toggle(j)
+            }
+            Button("Delete",systemImage:"trash",role:.destructive){removing=j}
+                .help("Remove transfer and keep files on disk")
+        }.buttonStyle(.bordered).controlSize(.small).fixedSize(horizontal:false,vertical:true)
     }
     var queue:some View {
         List(visible,selection:$selected){ j in
@@ -115,19 +156,13 @@ struct Dashboard:View {
                     Spacer()
                     Text(s.progress,format:.percent.precision(.fractionLength(1))).monospacedDigit()
                 }
-                HStack{
-                    if let film=j.film {
+                if let film=j.film {
+                    HStack{
                         Text(film.summary).font(.caption).lineLimit(1)
                         if let url=film.imdbURL {Link("IMDb ↗",destination:url).font(.caption)}
                     }
-                    Spacer()
-                    if let path=s.primary {
-                        Button(s.complete ? "Play" : "Watch now",systemImage:"play.fill"){
-                            selected=j.id
-                            Playback.shared.play(j,s,path,external:!Stats.native(path)){lib.message=$0}
-                        }.buttonStyle(.borderless).disabled(j.waiting || (j.paused && !s.complete))
-                    }
                 }
+                rowActions(j,s)
                 ProgressView(value:s.progress).tint(s.complete ? .green : .teal)
                 HStack{
                     Text(s.state(j)).lineLimit(1)
@@ -177,7 +212,7 @@ struct Dashboard:View {
         NavigationSplitView {sidebar} detail:{
             HStack(spacing:0){
                 if let section, browse.contains(section) {
-                    Cinema(page:section,query:query,folder:destination,watch:lib.watch,season:addSeason){ job in draft=job }
+                    Cinema(page:section,query:query,folder:destination,watch:lib.watch,resume:lib.resumeVideo,season:addSeason){ job in draft=job }
                 } else {
                 queue.frame(minWidth:360)
                 if let j = current {
@@ -210,10 +245,10 @@ struct Dashboard:View {
                 Button("Done"){limits=false}.keyboardShortcut(.defaultAction)
             }.padding(24).frame(width:340).onDisappear{lib.limits()}
         }
-        .alert("Remove transfer?",isPresented:Binding(get:{removing != nil},set:{if !$0{removing=nil}}),presenting:removing){j in
-            Button("Remove",role:.destructive){lib.remove(j)}
+        .alert("Delete transfer?",isPresented:Binding(get:{removing != nil},set:{if !$0{removing=nil}}),presenting:removing){j in
+            Button("Delete transfer",role:.destructive){lib.remove(j)}
             Button("Cancel",role:.cancel){}
-        } message:{_ in Text("Downloaded files will stay on disk.")}
+        } message:{j in Text("Remove “\(stats(j).name)” from TorrentFlow? Downloaded files will stay on disk.")}
         .alert("TorrentFlow",isPresented:Binding(get:{lib.message != nil},set:{if !$0{lib.message=nil}})){
             Button("OK"){lib.message=nil}
         } message:{Text(lib.message ?? "")}
