@@ -88,13 +88,8 @@ struct Inspector:View {
                         MatchTitle(term:job.displayName?.components(separatedBy:" · ").first ?? "",choose:match)
                     }
                 if let path=s.primary {
-                    if Stats.native(path) {
-                        Button(s.complete ? "Play" : "Watch now"){play(path,false)}.buttonStyle(.borderedProminent)
-                            .disabled(job.waiting || (job.paused && !s.complete))
-                    }
-                    if Playback.shared.vlc != nil {
-                        Button("Watch in VLC"){play(path,true)}.disabled(job.waiting || (job.paused && !s.complete))
-                    } else if !Stats.native(path) {Text("Install VLC to watch this format.")}
+                    Button(s.complete ? "Play" : "Watch now"){play(path)}.buttonStyle(.borderedProminent)
+                        .disabled(job.waiting || (job.paused && !s.complete))
                     if !s.complete {Text(job.paused ? "Resume the transfer to watch." : "Playback waits for verified pieces. Keep TorrentFlow open.").font(.caption)}
                 } else if s.files.isEmpty {Text("Waiting for the file list…").font(.caption)}
                 if !playbackError.isEmpty {Text(playbackError).foregroundStyle(.red)}
@@ -105,6 +100,7 @@ struct Inspector:View {
                 LabeledContent("Upload",value:bytes(s.value("up"))+"/s")
                 Button("Transfer settings…",action:edit)
                 Divider()
+                if s.complete {Button("Go to file",systemImage:"folder"){s.revealDownload(job)}}
                 Button("Show folder"){NSWorkspace.shared.selectFile(nil,inFileViewerRootedAtPath:job.folder)}
                 Text("Files (\(s.files.count))").font(.headline)
                 LazyVStack(alignment:.leading,spacing:10){
@@ -115,7 +111,7 @@ struct Inspector:View {
                             Spacer()
                             Button("Reveal",systemImage:"magnifyingglass"){NSWorkspace.shared.activateFileViewerSelecting([url])}.labelStyle(.iconOnly)
                             if Stats.native(path) || Stats.video(path){
-                                Button("Watch",systemImage:"play.circle"){play(path,!Stats.native(path))}.labelStyle(.iconOnly)
+                                Button("Watch",systemImage:"play.circle"){play(path)}.labelStyle(.iconOnly)
                                     .disabled(job.waiting || (job.paused && !s.complete))
                             }
                         }
@@ -126,9 +122,9 @@ struct Inspector:View {
             }.padding()
         }
     }
-    func play(_ path:String,_ external:Bool){
+    func play(_ path:String){
         playbackError=""
-        Playback.shared.play(job,s,path,external:external){playbackError=$0}
+        Playback.shared.play(job,s,path){playbackError=$0}
     }
     func scanFiles(){
         let files = s.files.map{URL(filePath:job.folder).appending(path:$0).path}

@@ -5,6 +5,9 @@ targets:
     platform: macOS
     deploymentTarget: "15.0"
     sources: [Sources]
+    dependencies:
+      - framework: build/vendor/VLCKit.framework
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.torrentflow.mac

@@ -11,10 +11,12 @@ struct SeasonItem:Identifiable {
             let e=item.episode
             if let i=jobs.firstIndex(where:{$0.source==link}) {
                 if jobs[i].pack?.contains(index)==false {jobs[i].pack?.append(index)}
+                jobs[i].episodeIDs?[index]=e.id
                 jobs[i].displayName=film.name+" · Season \(e.season) · \(jobs[i].pack?.count ?? 0) files"
             }else{
                 var j=Transfer(source:link,folder:folder)
                 j.pack=[index]
+                j.episodeIDs=[index:e.id]
                 j.tag="TV Shows"
                 j.displayName=film.name+" · "+e.label+" · "+source.quality
                 j.film=film
@@ -30,6 +32,7 @@ struct SeasonPanel:View {
     let manifest:String
     let quality:String
     let filter:String
+    let englishOnly:Bool
     @ViewState var folder:String
     let submit:([Transfer])->Void
     @ViewState private var found:[SeasonItem]=[]
@@ -39,7 +42,7 @@ struct SeasonPanel:View {
     var body:some View {
         VStack(alignment:.leading,spacing:14){
             Text(film.name+" · Season \(episodes.first?.season ?? 0)").font(.title2.bold())
-            Text("First matching source per episode · \(quality == "All" ? "Any quality" : quality) "+filter)
+            Text((englishOnly ? "English" : "All languages")+" · \(quality == "All" ? "Any quality" : quality) "+filter)
             if found.count<episodes.count {
                 ProgressView("Checking \(found.count) of \(episodes.count) episodes",value:Double(found.count),total:Double(episodes.count))
             }
@@ -73,11 +76,10 @@ struct SeasonPanel:View {
                 if Task.isCancelled{return}
                 let options=try? await Catalog.releases(manifest,"series",film.id+":"+episode.id)
                 if Task.isCancelled{return}
-                let first=options?.first{ r in
-                    (r.fileIdx ?? -1)>=0 && (quality=="All" || r.quality==quality) &&
-                    (filter.isEmpty || (r.title ?? "").localizedCaseInsensitiveContains(filter))
+                let best=options?.first{ r in
+                    (r.fileIdx ?? -1)>=0 && (!englishOnly || r.rank?.recommended==true) && r.matches(englishOnly:englishOnly,quality:quality,filter:filter)
                 }
-                found.append(SeasonItem(episode:episode,release:first))
+                found.append(SeasonItem(episode:episode,release:best))
             }
         }
     }

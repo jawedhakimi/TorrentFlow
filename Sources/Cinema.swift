@@ -3,16 +3,20 @@ import SwiftUI
 struct Cinema:View {
     let page,query,folder:String
     let watch:(Transfer)->Void
+    let resume:(WatchPoint)->Void
     let season:([Transfer])->Void
-    @ViewState private var streaming=false
-    @ViewState private var batch=[Transfer]()
     let choose:(Transfer)->Void
     @AppStorage("watchlist2") private var stored=Data()
     @AppStorage("manifest2") private var manifest=Catalog.standard
-    @ViewState private var movies:[Film]=[]
-    @ViewState private var shows:[Film]=[]
+    @ViewState private var titles=[Film]()
+    @ViewState private var offsets=[String:Int]()
+    @ViewState private var genre=""
+    @AppStorage("catalogOrder") private var order=CatalogOrder.standard
     @ViewState private var selected:Film?
-    @ViewState private var pending:Transfer?
+    var search:String {query.trimmingCharacters(in:.whitespacesAndNewlines)}
+    var genres:[String] {Catalog.genres + (page=="Movies" ? [] : Catalog.seriesGenres)}
+    var activeGenre:String {genres.contains(genre) && (search.isEmpty || page=="Watchlist") ? genre : ""}
+    var key:[String] {[page,search,activeGenre]}
     @ViewState private var issue=""
     @ViewState private var busy=false
     @ViewState private var retry=0
@@ -23,8 +27,11 @@ struct Cinema:View {
         if let full=try? await Catalog.details(f),full.id==f.id {details[f.id]=full}
     }
     var saved:[Film] { (try? JSONDecoder().decode([Film].self,from:stored)) ?? [] }
-    var list:[Film] {saved.filter{query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)}}
-    var hero:Film? { page=="Watchlist" ? list.first : movies.first ?? shows.first }
+    var list:[Film] {
+        guard page=="Watchlist" else{return titles}
+        return saved.filter{ (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) &&
+            (activeGenre.isEmpty || $0.genres?.contains(activeGenre)==true) }
+    }
     func marked(_ f:Film)->Bool {saved.contains{$0.id==f.id}}
     func toggle(_ f:Film){
         var items=saved
@@ -32,9 +39,30 @@ struct Cinema:View {
         if let data=try? JSONEncoder().encode(items){stored=data}
     }
     var body:some View {
-        ScrollView{
-            VStack(alignment:.leading,spacing:26){
-                if let hero,query.isEmpty {
+        let ordered=order.sorted(list,details:details)
+        VStack(spacing:0){
+            HStack{
+                Text(search.isEmpty ? page : "Search results").font(.title2.bold())
+                Spacer()
+                if search.isEmpty || page=="Watchlist" {
+                    Picker("Genre",selection:Binding(get:{activeGenre},set:{genre=$0})){
+                        Text("All genres").tag("")
+                        ForEach(genres,id:\.self){Text($0)}
+                    }.frame(width:190)
+                }
+                Picker("Sort by",selection:$order){
+                    ForEach(CatalogOrder.allCases,id:\.self){option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }.frame(width:215).help("Sort loaded titles. New pages are merged into this order.")
+                Button{settings=true} label:{Image(systemName:"gearshape")}.help("Sources and privacy")
+            }.padding(.horizontal,22).padding(.vertical,14)
+            ScrollView{
+            VStack(alignment:.leading,spacing:22){
+                if page=="Discover" && search.isEmpty && activeGenre.isEmpty {
+                    ContinueWatching(resume:resume)
+                }
+                if let hero=ordered.first,query.isEmpty {
                     ZStack(alignment:.bottomLeading){
                         GeometryReader{ geo in
                             AsyncImage(url:URL(string:hero.background ?? "")){image in
@@ -44,54 +72,60 @@ struct Cinema:View {
                         }
                         LinearGradient(colors:[.black.opacity(0.94),.black.opacity(0.52),.clear],startPoint:.leading,endPoint:.trailing)
                         LinearGradient(colors:[.clear,.black.opacity(0.75)],startPoint:.center,endPoint:.bottom)
+                            .contentShape(Rectangle()).onTapGesture{selected=hero}
                         VStack(alignment:.leading,spacing:11){
                             Text("SPOTLIGHT").tracking(3).font(.caption.bold()).foregroundStyle(.mint)
-                            Text(hero.name).font(.system(size:36,weight:.bold)).lineLimit(2)
+                            Text(hero.name).font(.system(size:36,weight:.bold)).lineLimit(2).onTapGesture{selected=hero}
                             Text((details[hero.id] ?? hero).summary).font(.subheadline.bold())
                             Text(hero.description ?? "").lineLimit(3).foregroundStyle(.white.opacity(0.85))
+                                .onTapGesture{selected=hero}
                             HStack{
                                 Button{selected=hero} label:{Label("View details",systemImage:"info.circle.fill")}
-                                    .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                                    .buttonStyle(.plain).padding(.horizontal,15).padding(.vertical,8)
+                                    .foregroundStyle(.black).background(.white,in:Capsule())
                                 Button{toggle(hero)} label:{Image(systemName:marked(hero) ? "checkmark":"plus")}
                                     .help("Toggle watchlist")
                             }.controlSize(.large)
                         }.frame(maxWidth:430,alignment:.leading).padding(28)
                     }.frame(height:330).clipShape(RoundedRectangle(cornerRadius:20))
+
                 }
+                grid(ordered)
                 if busy {ProgressView().frame(maxWidth:.infinity)}
-                if !issue.isEmpty {
+                else if !issue.isEmpty {
                     Text(issue)
-                    Button("Retry"){retry+=1}
+                    Button("Retry"){advance()}
+                } else if !offsets.isEmpty {
+                    Button("Load more"){advance()}.frame(maxWidth:.infinity)
+                        .onScrollVisibilityChange(threshold:0.1){visible in
+                            if visible && !busy && issue.isEmpty && !offsets.isEmpty {advance()}
+                        }
+                } else if list.isEmpty {
+                    ContentUnavailableView(page=="Watchlist" && search.isEmpty && activeGenre.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
                 }
-                if page=="Watchlist" { shelf("Saved titles",list) }
-                else {
-                    shelf(query.isEmpty ? "Popular movies":"Movies",movies)
-                    shelf(query.isEmpty ? "Popular TV shows":"TV shows",shows)
-                }
-                if hero == nil && !busy && issue.isEmpty {
-                    ContentUnavailableView(page=="Watchlist" && query.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
-                }
-                Button("Sources and privacy…"){settings=true}.buttonStyle(.link)
-            }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
-        }.background(Color(white:0.065)).environment(\.colorScheme,.dark)
-        .task(id:page+"|"+query+String(retry)){await load()}
-        .sheet(item:$selected,onDismiss:{
-            if !batch.isEmpty {let jobs=batch;batch=[];season(jobs)}
-            else if let job=pending {pending=nil;if streaming {watch(job)} else {choose(job)}}
-        }){ f in
-            SourcePanel(film:details[f.id] ?? f,manifest:manifest,saved:marked(f),bookmark:{toggle(f)},folder:folder,queue:{jobs in batch=jobs;selected=nil}){release,episode,temporary in
-                streaming=temporary
-                guard let link=release.magnet else{return}
-                var j=Transfer(source:link,folder:folder)
-                j.sequential=true
-                j.film=details[f.id] ?? f
-                j.fileIndex=release.fileIdx.flatMap{$0 < 0 ? nil : $0}
-                j.displayName=f.name+(episode.map{" · "+$0.label} ?? "")+" · "+release.quality
-                j.tag=f.type=="movie" ? "Movies":"TV Shows"
-                pending=j
-                selected=nil
+            }.padding(.horizontal,22).padding(.bottom,22)
+            }.id(key+[order.rawValue])
+        }
+        .background(Color(white:0.065))
+        .allowsHitTesting(selected==nil).accessibilityHidden(selected != nil)
+        .overlay {
+            if let f=selected {
+                SourcePanel(film:details[f.id] ?? f,manifest:manifest,saved:marked(f),bookmark:{toggle(details[f.id] ?? f)},folder:folder,back:{selected=nil},queue:{jobs in selected=nil;season(jobs)}){release,episode,temporary in
+                    guard let link=release.magnet else{return}
+                    var j=Transfer(source:link,folder:folder)
+                    j.sequential=true
+                    j.film=details[f.id] ?? f
+                    j.fileIndex=release.fileIdx.flatMap{$0 < 0 ? nil : $0}
+                    if let episode,let index=j.fileIndex {j.episodeIDs=[index:episode.id]}
+                    j.displayName=f.name+(episode.map{" · "+$0.label} ?? "")+" · "+release.quality
+                    j.tag=f.type=="movie" ? "Movies":"TV Shows"
+                    selected=nil
+                    if temporary {watch(j)} else {choose(j)}
+                }.id(f.id)
             }
         }
+        .environment(\.colorScheme,.dark)
+        .task(id:key+[String(retry)]){await load()}
         .sheet(isPresented:$settings){
             VStack(alignment:.leading,spacing:16){
                 Text("Sources and privacy").font(.title2.bold())
@@ -103,44 +137,66 @@ struct Cinema:View {
             }.padding(24).frame(width:480)
         }
     }
-    @ViewBuilder func shelf(_ title:String,_ items:[Film])->some View {
-        if !items.isEmpty {
-            VStack(alignment:.leading,spacing:14){
-                Text(title).font(.title2.bold())
-                ScrollView(.horizontal,showsIndicators:false){
-                    LazyHStack(alignment:.top,spacing:16){
-                        ForEach(items){ f in
-                            Button{selected=f} label:{
-                                VStack(alignment:.leading,spacing:6){
-                                    AsyncImage(url:URL(string:f.poster ?? "")){image in
-                                        image.resizable().scaledToFill()
-                                    }placeholder:{ZStack{Color.gray.opacity(0.2);Image(systemName:"film")}}
-                                    .frame(width:146,height:216).clipShape(RoundedRectangle(cornerRadius:11))
-                                    Text(f.name).font(.headline).lineLimit(1)
-                                    HStack(spacing:4){
-                                        Text(f.releaseInfo ?? "").foregroundStyle(.secondary).lineLimit(1)
-                                        Spacer(minLength:0)
-                                        if let rating=(details[f.id] ?? f).rating {Text(rating).foregroundStyle(.yellow).fixedSize()}
-                                    }.font(.caption).task(id:f.id){await enrich(f)}
-                                }.frame(width:146,alignment:.leading).contentShape(Rectangle())
-                            }.buttonStyle(.plain).contextMenu{Button(marked(f) ? "Remove from watchlist":"Save to watchlist"){toggle(f)}}
-                        }
-                    }
-                }
+    func grid(_ items:[Film])->some View {
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:146),spacing:14)],alignment:.leading,spacing:20){
+            ForEach(items){ f in
+                Button{selected=f} label:{
+                    VStack(alignment:.leading,spacing:6){
+                        AsyncImage(url:URL(string:f.poster ?? "")){image in
+                            image.resizable().scaledToFill()
+                        }placeholder:{ZStack{Color.gray.opacity(0.2);Image(systemName:"film")}}
+                        .frame(width:146,height:216).clipShape(RoundedRectangle(cornerRadius:11))
+                        Text(f.name).font(.headline).lineLimit(1)
+                        HStack(spacing:4){
+                            Text(f.releaseInfo ?? "").foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength:0)
+                            if let rating=(details[f.id] ?? f).rating {Text(rating).foregroundStyle(.yellow).fixedSize()}
+                        }.font(.caption).task(id:f.id){await enrich(f)}
+                    }.frame(width:146,alignment:.leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .contextMenu{Button(marked(f) ? "Remove from watchlist":"Save to watchlist"){toggle(details[f.id] ?? f)}}
             }
         }
     }
-    func load() async {
-        movies=[];shows=[];issue="";busy=false
-        guard page != "Watchlist" else{return}
+
+    @ViewState private var loadedKey=[String]()
+    func advance(){
+        guard !busy else{return}
         busy=true
-        do {
-            let q=query.trimmingCharacters(in:.whitespacesAndNewlines)
-            if !q.isEmpty {try await Task.sleep(for:.milliseconds(400))}
-            if page != "TV Shows" {movies=try await Catalog.listing("movie",q)}
-            if page != "Movies" {shows=try await Catalog.listing("series",q)}
-        } catch {if Task.isCancelled{return};issue="Cinemeta · "+error.localizedDescription}
-        if !Task.isCancelled {busy=false}
+        retry+=1
+    }
+    func load() async {
+        if loadedKey != key {
+            loadedKey=key
+            selected=nil
+            titles=[];details=[:];offsets=[:]
+            if page != "Watchlist" {
+                if page != "TV Shows" && !Catalog.seriesGenres.contains(activeGenre) {offsets["movie"]=0}
+                if page != "Movies" {offsets["series"]=0}
+            }
+        }
+        busy=true;issue=""
+        var seen=Set(titles.map(\.id))
+        var pages=[[Film]]()
+        if !search.isEmpty && titles.isEmpty {try? await Task.sleep(for:.milliseconds(400))}
+        guard !Task.isCancelled else{return}
+        for kind in ["movie","series"] {
+            guard let start=offsets[kind] else{continue}
+            do {
+                let rows=try await Catalog.listing(kind,search,genre:activeGenre,skip:start)
+                try Task.checkCancellation()
+                let fresh=rows.filter{seen.insert($0.id).inserted}
+                offsets[kind]=fresh.isEmpty || !search.isEmpty ? nil : start+rows.count
+                pages.append(fresh)
+            } catch {
+                if Task.isCancelled{return}
+                issue="Cinemeta · "+error.localizedDescription
+            }
+        }
+        for index in 0..<(pages.map(\.count).max() ?? 0) {
+            for rows in pages where index<rows.count {titles.append(rows[index])}
+        }
+        busy=false
     }
 }
 
@@ -150,85 +206,52 @@ struct SourcePanel:View{
     @ViewState var saved:Bool
     let bookmark:()->Void
     let folder:String
+    let back:()->Void
     let queue:([Transfer])->Void
     let select:(Release,Episode?,Bool)->Void
     @ViewState private var seasonSheet=false
     @ViewState private var seasonJobs=[Transfer]()
-    @ViewState private var trailer:URL?
+    @ViewState private var full:Film?
+    var info:Film {full ?? film}
     var currentEpisode:Episode? {episodes.first{$0.id==episode}}
-    @Environment(\.dismiss) var dismiss
     @ViewState private var episodes:[Episode]=[]
     @ViewState private var episode=""
     @ViewState private var results:[Release]=[]
     @ViewState private var quality="All"
     @ViewState private var filter=""
+    @ViewState private var englishOnly=true
     @ViewState private var issue=""
     @ViewState private var retry=0
     @ViewState private var busy=true
     var filtered:[Release] {
-        results.filter{(quality=="All" || quality==$0.quality) && (filter.isEmpty || ($0.title ?? "").localizedCaseInsensitiveContains(filter))}
+        results.filter{$0.matches(englishOnly:englishOnly,quality:quality,filter:filter)}
     }
     var body:some View {
-        VStack(alignment:.leading,spacing:14){
-            HStack{
-                Text(film.name).font(.title.bold()).lineLimit(2)
-                Spacer()
-                Button(saved ? "Saved ✓":"+ Watchlist"){saved.toggle();bookmark()}
-                Button("Close"){dismiss()}.keyboardShortcut(.cancelAction)
-            }
-            HStack{
-                Text(film.summary).foregroundStyle(.secondary).lineLimit(1)
-                if let url=trailer ?? film.trailer {Link("▶ Trailer",destination:url)}
-                else if let url=film.trailerSearch {Link("Find trailer ↗",destination:url)}
-                if let url=film.imdbURL {Link("View on IMDb ↗",destination:url)}
-            }
-            Text(film.description ?? "").lineLimit(4)
-            if !episodes.isEmpty {
-                HStack{
-                Picker("Episode",selection:$episode){
-                    ForEach(episodes){e in Text(e.label).tag(e.id)}
-                }
-                if let e=currentEpisode {
-                    Button("Download season \(e.season)…"){seasonSheet=true}
-                }
-                }
-            }
-            Divider()
-            HStack{
-                Text(URL(string:manifest)?.host ?? "Sources").font(.headline)
-                Spacer()
-                TextField("Filter releases or languages",text:$filter).frame(width:210)
-                Picker("Quality",selection:$quality){
-                    ForEach(["All"]+Set(results.map(\.quality)).sorted(),id:\.self){Text($0)}
-                }.frame(width:155)
-            }
-            if busy {ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity)}
-            else if !issue.isEmpty {
-                Text(issue)
-                Button("Retry"){retry+=1}
-                Spacer()
-            } else if filtered.isEmpty {
-                ContentUnavailableView("No matching torrent sources",systemImage:"magnifyingglass")
-            } else {
-                List(Array(filtered.enumerated()),id:\.offset){_,source in
-                    HStack{
-                        Text(source.quality).bold().foregroundStyle(.mint).frame(width:72)
-                        Text(source.title ?? "Torrent").font(.callout).lineLimit(4)
-                        Spacer()
-                        Button("Watch"){select(source,currentEpisode,true)}.buttonStyle(.borderedProminent)
-                        Button("Download…"){select(source,currentEpisode,false)}.buttonStyle(.bordered)
-                    }.padding(.vertical,7)
-                }.listStyle(.inset)
-            }
-            Text("Watch uses a temporary disk cache and shares pieces with peers. Stop streaming in the sidebar to clear it. Choose authorized content.").font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(width:730,height:530).preferredColorScheme(.dark)
-        .task {
-            if film.trailer==nil {trailer=(try? await Catalog.details(film))?.trailer}
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                AsyncImage(url:URL(string:info.background ?? film.poster ?? "")){image in
+                    image.resizable().scaledToFill()
+                } placeholder:{Color.clear}
+                .frame(width:geo.size.width,height:geo.size.height).clipped()
+                LinearGradient(colors:[.black.opacity(0.6),.black.opacity(0.2),Color(red:0.02,green:0.09,blue:0.09).opacity(0.99)],startPoint:.top,endPoint:.bottom)
+                HStack(spacing:16) {
+                    VStack(alignment:.leading){
+                        Button(action:back){Label("Back",systemImage:"chevron.left")}
+                            .keyboardShortcut(.cancelAction).controlSize(.large)
+                        ScrollView {
+                            biography.frame(minHeight:max(0,geo.size.height-90),alignment:.bottomLeading)
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    sources.frame(width:min(460,geo.size.width*0.46))
+                }.padding(18)
+            }.frame(width:geo.size.width,height:geo.size.height).clipped()
         }
+        .task {full=try? await Catalog.details(film)}
         .sheet(isPresented:$seasonSheet,onDismiss:{
             if !seasonJobs.isEmpty {queue(seasonJobs)}
         }){
-            SeasonPanel(film:film,episodes:episodes.filter{$0.season==currentEpisode?.season},manifest:manifest,quality:quality,filter:filter,folder:folder){seasonJobs=$0}
+            SeasonPanel(film:film,episodes:episodes.filter{$0.season==currentEpisode?.season},manifest:manifest,quality:quality,filter:filter,englishOnly:englishOnly,folder:folder){seasonJobs=$0}
         }
         .task(id:episode+"|"+String(retry)){
             busy=true;issue="";results=[];quality="All"
@@ -243,6 +266,159 @@ struct SourcePanel:View{
                 }
             }catch{if Task.isCancelled{return};issue="Unable to load sources. "+error.localizedDescription}
             if !Task.isCancelled {busy=false}
+        }
+    }
+
+    var biography:some View {
+        VStack(alignment:.leading,spacing:15){
+            Text(info.type=="movie" ? "MOVIE":"TV SERIES").tracking(2).font(.caption.bold()).foregroundStyle(.mint)
+            Text(info.name).font(.system(size:36,weight:.bold)).fixedSize(horizontal:false,vertical:true)
+            HStack(spacing:12){
+                Text([info.releaseInfo,info.runtime].compactMap{$0}.joined(separator:"   "))
+                if let url=info.imdbURL {Link(info.rating ?? "IMDb ↗",destination:url).foregroundStyle(.yellow)}
+            }.font(.headline)
+            Text(info.description ?? film.description ?? "No synopsis available.").lineSpacing(5).fixedSize(horizontal:false,vertical:true)
+            credits("Genres",info.genres)
+            credits("Cast",info.cast)
+            credits("Directed by",info.director)
+            HStack {
+                if let url=info.trailer ?? info.trailerSearch {
+                    Link(destination:url){Label(info.trailer==nil ? "Find trailer":"Trailer",systemImage:"film")}
+                        .padding(.horizontal,12).padding(.vertical,9).background(.white,in:Capsule()).foregroundStyle(.black)
+                }
+                Button{saved.toggle();bookmark()} label:{
+                    Label(saved ? "Saved":"Watchlist",systemImage:saved ? "checkmark":"plus")
+                }.controlSize(.large)
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+        .background(LinearGradient(colors:[.clear,.black.opacity(0.52),.clear],startPoint:.top,endPoint:.bottom))
+        .shadow(color:.black.opacity(0.75),radius:3)
+    }
+    @ViewBuilder func credits(_ label:String,_ values:[String]?)->some View {
+        if let values,!values.isEmpty {
+            VStack(alignment:.leading,spacing:4){
+                Text(label.uppercased()).tracking(1).font(.caption.bold()).foregroundStyle(.secondary)
+                Text(values.prefix(6).joined(separator:"   ·   ")).fixedSize(horizontal:false,vertical:true)
+            }
+        }
+    }
+    var sources:some View {
+        VStack(alignment:.leading,spacing:12){
+            Text(URL(string:manifest)?.host ?? "Sources").font(.headline)
+            if !episodes.isEmpty {
+                Picker("Episode",selection:$episode){
+                    ForEach(episodes){e in Text(e.label).tag(e.id)}
+                }.labelsHidden().frame(maxWidth:.infinity)
+                if let e=currentEpisode {Button("Download season \(e.season)…"){seasonSheet=true}}
+            }
+            HStack{
+                Picker("Language",selection:$englishOnly){
+                    Text("English").tag(true)
+                    Text("All languages").tag(false)
+                }.labelsHidden()
+                Picker("Quality",selection:$quality){
+                    Text("All qualities").tag("All")
+                    ForEach(Set(results.map(\.quality)).sorted(),id:\.self){Text($0)}
+                }.labelsHidden()
+            }
+            TextField("Filter releases",text:$filter)
+            let matches=filtered
+            if !busy,let pick=matches.first,let rank=pick.rank,rank.recommended {
+                VStack(alignment:.leading,spacing:7){
+                    Label("Smart Pick · English",systemImage:"sparkles").font(.headline).foregroundStyle(.mint)
+                    Text(rank.summary).font(.callout).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+                    HStack {
+                        Button("Watch",systemImage:"play.fill"){select(pick,currentEpisode,true)}
+                            .buttonStyle(.borderedProminent).tint(.teal)
+                        Button("Download…",systemImage:"arrow.down.to.line"){select(pick,currentEpisode,false)}
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+                .background(.mint.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+                .help(pick.title ?? "Best English match for your filters")
+            } else if englishOnly && !busy && !matches.isEmpty {
+                Text("No confident English pick. Check the audio labels before choosing a source.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:10){
+                    if busy {ProgressView().frame(maxWidth:.infinity).padding()}
+                    else if !issue.isEmpty {
+                        Text(issue)
+                        Button("Retry"){retry+=1}
+                    } else if matches.isEmpty {
+                        Text("No matching torrent sources").font(.headline)
+                        if englishOnly {
+                            Text("Unmarked sources may also contain English audio.")
+                            Button("Show all languages"){englishOnly=false}
+                        }
+                    } else {
+                        ForEach(Array(matches.enumerated()),id:\.offset){_,source in
+                            VStack(alignment:.leading,spacing:8){
+                                HStack{
+                                    Text(source.quality).bold().foregroundStyle(.mint)
+                                    Spacer()
+                                    Button{select(source,currentEpisode,true)} label:{Image(systemName:"play.fill")}
+                                        .buttonStyle(.borderedProminent).help("Watch").accessibilityLabel("Watch")
+                                    Button{select(source,currentEpisode,false)} label:{Image(systemName:"arrow.down.to.line")}
+                                        .help("Download…").accessibilityLabel("Download")
+                                }
+                                Text(source.title ?? "Torrent").font(.callout).lineLimit(5).foregroundStyle(.white.opacity(0.83))
+                            }.padding(12).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
+                        }
+                    }
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            Text("Watch uses a temporary disk cache and shares pieces with peers. Stop streaming in the sidebar to clear it. Choose authorized content.").font(.caption).foregroundStyle(.secondary)
+        }.padding(16).background(Color(red:0.03,green:0.12,blue:0.12).opacity(0.93),in:RoundedRectangle(cornerRadius:22))
+    }
+}
+
+private struct ContinueWatching:View {
+    @ObservedObject var history=ViewingHistory.shared
+    let resume:(WatchPoint)->Void
+
+    private func time(_ seconds:Int)->String {
+        String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)
+    }
+
+    var body:some View {
+        if !history.items.isEmpty {
+            VStack(alignment:.leading,spacing:12){
+                Text("Continue Watching").font(.title2.bold())
+                ScrollView(.horizontal,showsIndicators:false){
+                    LazyHStack(spacing:16){
+                        ForEach(history.items){point in
+                            Button{resume(point)} label:{
+                                VStack(alignment:.leading,spacing:6){
+                                    ZStack(alignment:.bottomLeading){
+                                        AsyncImage(url:URL(string:point.film?.background ?? point.film?.poster ?? "")){image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder:{Color.teal.opacity(0.26)}
+                                        .frame(width:228,height:124).clipped()
+                                        LinearGradient(colors:[.clear,.black.opacity(0.86)],startPoint:.center,endPoint:.bottom)
+                                        HStack {
+                                            Image(systemName:"play.circle.fill").font(.title)
+                                            Spacer()
+                                            if let episode=point.episode {
+                                                Text("S"+episode.replacingOccurrences(of:":",with:" E")).bold()
+                                            }
+                                        }.padding(12)
+                                        ProgressView(value:min(1,Double(point.seconds)/Double(max(1,point.duration))))
+                                            .tint(.mint).frame(height:5)
+                                    }.frame(width:228,height:124).clipShape(RoundedRectangle(cornerRadius:12))
+                                    Text(point.title).font(.headline).lineLimit(1)
+                                    Text("Resume at "+time(point.seconds)).monospacedDigit().foregroundStyle(.secondary)
+                                }.frame(width:228,alignment:.leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            .overlay(alignment:.topTrailing){
+                                Button{history.remove(point.id)} label:{
+                                    Image(systemName:"xmark").padding(7).background(.black.opacity(0.7),in:Circle())
+                                }.buttonStyle(.plain).padding(7).help("Remove from Continue Watching")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

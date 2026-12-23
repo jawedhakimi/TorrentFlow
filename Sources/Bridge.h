@@ -8,6 +8,8 @@ NSString *startPack(NSString *key, NSString *source, NSString *folder, NSString 
 NSDictionary<NSString *, id> *pollTask(NSString *key);
 void controlTask(NSString *key, BOOL pause, int down, int up, BOOL sequential);
 NSString *checkpoint(NSString *key, NSString *path);
+NSString *keepVideo(NSString *key, int index, NSString *folder);
+NSString *moveResult(NSString *key);
 void forgetTask(NSString *key);
 void bandwidth(int down,int up);
 NSData * _Nullable videoChunk(NSString *key, int index, int64_t offset, int count);

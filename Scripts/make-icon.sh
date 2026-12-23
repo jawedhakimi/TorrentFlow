@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 icons=build/TorrentFlow.iconset
 mkdir -p "$icons"
 for size in 16 32 128 256 512; do
