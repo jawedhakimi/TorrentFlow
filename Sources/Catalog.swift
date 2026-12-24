@@ -13,7 +13,7 @@ struct Film: Codable, Identifiable, Equatable {
     var trailerStreams:[Trailer]?
     var trailer:URL? {
         guard let id=trailerStreams?.compactMap({$0.ytId}).first(where:{$0.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil}) else{return nil}
-        return URL(string:"https://www.youtube-nocookie.com/embed/"+id+"?autoplay=1&playsinline=1&rel=0")
+        return URL(string:"https://www.youtube-nocookie.com/embed/"+id+"?autoplay=1&playsinline=1&fs=0&rel=0")
     }
     var trailerSearch:URL? {
         var url=URLComponents(string:"https://www.youtube.com/results")

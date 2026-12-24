@@ -11,6 +11,10 @@ import SwiftUI
         trailerFilm.trailerStreams=[Film.Trailer(ytId:"../invalid/"), Film.Trailer(ytId:"abc12345_-Z")]
         guard let embed=trailerFilm.trailer else {fatalError("Valid trailer missing")}
         precondition(embed.host=="www.youtube-nocookie.com" && embed.path=="/embed/abc12345_-Z")
+        precondition(URLComponents(url:embed,resolvingAgainstBaseURL:false)?.queryItems?.contains(URLQueryItem(name:"fs",value:"0")) == true)
+        precondition(TrailerViewer.videoSize(in:CGSize(width:1440,height:850)) == CGSize(width:1280,height:720))
+        let compact=TrailerViewer.videoSize(in:CGSize(width:1024,height:650))
+        precondition(compact.width<=1024 && compact.height+48<=650 && compact.width*9==compact.height*16)
         precondition(TrailerWebView.request(for:embed).value(forHTTPHeaderField:"Referer") != nil)
         precondition(TrailerWebView.allowed(embed))
         precondition(!TrailerWebView.allowed(URL(string:"https://youtube.com.example.org/")))
