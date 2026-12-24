@@ -87,6 +87,14 @@ struct Dashboard:View {
         }.buttonStyle(.plain).accessibilityAddTraits(section==key ? .isSelected : [])
     }
     var sidebar:some View {
+        VStack(spacing: 0) {
+            sidebarNavigation
+            Divider()
+            transferStatus.fixedSize(horizontal: false, vertical: true)
+        }.navigationSplitViewColumnWidth(min:170,ideal:195)
+    }
+
+    private var sidebarNavigation: some View {
         ScrollView{
             VStack(alignment:.leading,spacing:2){
                 SettingsLink {Label(profile,systemImage:"person.circle")}.buttonStyle(.plain)
@@ -101,30 +109,31 @@ struct Dashboard:View {
                     destinationRow(tag,"tag","#"+tag)
                 }
             }.padding(10)
-        }.navigationSplitViewColumnWidth(min:170,ideal:195)
-        .safeAreaInset(edge:.bottom){
-            VStack(alignment:.leading){
-                Text("Download · 60 seconds").font(.caption).foregroundStyle(.secondary)
-                Canvas { context,size in
-                    let peak = Double(max(1,lib.history.max() ?? 1))
-                    var line = Path()
-                    for (i,n) in lib.history.enumerated(){
-                        let point = CGPoint(x:Double(i+60-lib.history.count)*size.width/60,y:(1-Double(n)/peak)*size.height)
-                        if i==0 {line.move(to:point)} else {line.addLine(to:point)}
-                    }
-                    context.stroke(line,with:.color(.teal),lineWidth:2)
-                }.frame(height:48)
-                Text("↓ "+bytes(lib.total("down"))+"/s").foregroundStyle(.teal)
-                Text("↑ "+bytes(lib.total("up"))+"/s").foregroundStyle(.blue)
-                if let stream=lib.stream {
-                    Text(stream.displayName ?? "Streaming").lineLimit(1)
-                    Text(lib.streamingStatus).font(.caption)
-                    Button("Stop streaming"){lib.stopStream()}.disabled(lib.saving != nil)
+        }.clipped()
+    }
+
+    private var transferStatus: some View {
+        VStack(alignment:.leading){
+            Text("Download · 60 seconds").font(.caption).foregroundStyle(.secondary)
+            Canvas { context,size in
+                let peak = Double(max(1,lib.history.max() ?? 1))
+                var line = Path()
+                for (i,n) in lib.history.enumerated(){
+                    let point = CGPoint(x:Double(i+60-lib.history.count)*size.width/60,y:(1-Double(n)/peak)*size.height)
+                    if i==0 {line.move(to:point)} else {line.addLine(to:point)}
                 }
-                Button("VPN…",systemImage:"network"){vpn=true}
-                Button("Bandwidth limits…"){limits=true}.padding(.top,6)
-            }.monospacedDigit().frame(maxWidth:.infinity,alignment:.leading).padding()
-        }
+                context.stroke(line,with:.color(.teal),lineWidth:2)
+            }.frame(height:48)
+            Text("↓ "+bytes(lib.total("down"))+"/s").foregroundStyle(.teal)
+            Text("↑ "+bytes(lib.total("up"))+"/s").foregroundStyle(.blue)
+            if let stream=lib.stream {
+                Text(stream.displayName ?? "Streaming").lineLimit(1)
+                Text(lib.streamingStatus).font(.caption)
+                Button("Stop streaming"){lib.stopStream()}.disabled(lib.saving != nil)
+            }
+            Button("VPN…",systemImage:"network"){vpn=true}
+            Button("Bandwidth limits…"){limits=true}.padding(.top,6)
+        }.monospacedDigit().frame(maxWidth:.infinity,alignment:.leading).padding()
     }
     func rowActions(_ j:Transfer,_ s:Stats)->some View {
         let resume=j.paused || j.waiting

@@ -6,8 +6,20 @@ import SwiftUI
         let manager=FileManager.default
         try manager.createDirectory(at:storage,withIntermediateDirectories:true)
         let sample=Film(id:"tt1160419",name:"Dune",type:"movie",poster:nil,background:nil,description:nil,releaseInfo:"2021",imdbRating:"8.0",country:"United States",genres:["Drama"])
-        let filter=DiscoveryFilter(year:"2021",country:"United",language:"English",rating:7.5)
+        let filter=DiscoveryFilter(years:2021...2021,country:"United",language:"English",rating:7.5)
         precondition(filter.matches(sample,["English"]) && !filter.matches(sample,["Spanish"]))
+        precondition(DiscoveryFilter(years: 2000...2021).matches(sample, []))
+        precondition(DiscoveryFilter(years: 2021...2025).matches(sample, []))
+        precondition(!DiscoveryFilter(years: 2022...2025).matches(sample, []))
+        precondition(!DiscoveryFilter(years: 1990...2020).matches(sample, []))
+        let unknown=Film(id:"none",name:"Unknown",type:"movie",poster:nil,background:nil,description:nil,releaseInfo:nil,imdbRating:nil,genres:nil)
+        precondition(DiscoveryFilter().matches(unknown, []) && !filter.matches(unknown, ["English"]))
+        precondition(!DiscoveryFilter(years: 2000...2021).matches(unknown, []))
+        let older=Film(id:"older",name:"Series",type:"series",poster:nil,background:nil,description:nil,releaseInfo:"1991–2004",imdbRating:nil,genres:nil)
+        let range=DiscoveryFilter(years:1991...2021)
+        let selected=[sample,unknown,older].filter { range.matches($0, []) }
+        precondition(CatalogOrder.oldest.sorted(selected).map(\.id)==[older.id,sample.id])
+        precondition(CatalogOrder.newest.sorted(selected).map(\.id)==[sample.id,older.id])
         precondition(Preferences.buffer(speed:100,length:1000000000,duration:1000)>Preferences.buffer(speed:2000000,length:1000000000,duration:1000))
         let suite=UserDefaults.standard
         defer{for key in ["profile","privateViewing","quality","organize","keys"]{suite.removeObject(forKey:key)}}

@@ -78,22 +78,92 @@ struct DownloadedLibrary:View {
 }
 
 struct DiscoveryFilter:Equatable {
-    var year="",country="",language=""
+    static let allYears = 1888...(Calendar(identifier: .gregorian).component(.year, from: Date()) + 5)
+    var years = allYears
+    var country="",language=""
     var rating=0.0
     var active:Bool {self != DiscoveryFilter()}
     func matches(_ film:Film,_ languages:[String])->Bool {
-        (year.isEmpty || film.releaseInfo?.hasPrefix(year)==true) &&
+        (years == Self.allYears || film.releaseYear.map(years.contains) == true) &&
         (country.isEmpty || film.country?.localizedCaseInsensitiveContains(country)==true) &&
         (language.isEmpty || (languages+[film.language ?? ""]).contains{$0.localizedCaseInsensitiveContains(language)}) &&
         (Double(film.imdbRating ?? "") ?? 0)>=rating
     }
 }
+struct YearRangeSlider: View {
+    @Binding var years: ClosedRange<Int>
+    @ViewState private var drag: (start: Bool, grabOffset: CGFloat)?
+
+    private var bounds: ClosedRange<Int> { DiscoveryFilter.allYears }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text("Release years").font(.subheadline.bold())
+                Spacer()
+                Button("All years") { years = bounds }
+                    .buttonStyle(.link).disabled(years == bounds)
+            }
+            HStack(spacing: 8) {
+                endpoint(start: true)
+                GeometryReader { geo in
+                    let width = max(1, geo.size.width - 36)
+                    let scale = width / CGFloat(bounds.upperBound - bounds.lowerBound)
+                    let left = 9 + CGFloat(years.lowerBound - bounds.lowerBound) * scale
+                    let right = 27 + CGFloat(years.upperBound - bounds.lowerBound) * scale
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.secondary.opacity(0.3)).frame(height: 4)
+                        Capsule().fill(Color.teal).frame(width: right - left, height: 4).offset(x: left)
+                        thumb(active: drag?.start == true).offset(x: left - 8)
+                        thumb(active: drag?.start == false).offset(x: right - 8)
+                    }
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                        let start = drag?.start ?? (event.startLocation.x < (left + right) / 2)
+                        let delta = event.startLocation.x - (start ? left : right)
+                        let grabOffset = drag?.grabOffset ?? (abs(delta) <= 9 ? delta : 0)
+                        if drag == nil { drag = (start, grabOffset) }
+                        let offset: CGFloat = start ? 9 : 27
+                        let value = bounds.lowerBound + Int(((event.location.x - grabOffset - offset) / scale).rounded())
+                        if start {
+                            years = min(years.upperBound, max(bounds.lowerBound, value))...years.upperBound
+                        } else {
+                            years = years.lowerBound...max(years.lowerBound, min(bounds.upperBound, value))
+                        }
+                    }.onEnded { _ in drag = nil })
+                }.frame(height: 28).accessibilityHidden(true)
+                endpoint(start: false)
+            }
+        }
+    }
+
+    private func endpoint(start: Bool) -> some View {
+        let year = start ? years.lowerBound : years.upperBound
+        let range = start ? bounds.lowerBound...years.upperBound : years.lowerBound...bounds.upperBound
+        return Stepper(value: Binding(get: { year }, set: { value in
+            years = start ? value...years.upperBound : years.lowerBound...value
+        }), in: range) {
+            Text(String(year)).monospacedDigit()
+        }
+        .fixedSize()
+        .accessibilityLabel(start ? "Start year" : "End year")
+        .accessibilityValue(String(year))
+    }
+
+    private func thumb(active: Bool) -> some View {
+        Circle().fill(.white).frame(width: 16, height: 16)
+            .overlay(Circle().strokeBorder(Color.teal, lineWidth: active ? 4 : 2))
+            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+    }
+}
+
 struct FilterPanel:View {
     @Binding var filter:DiscoveryFilter
     var body:some View {
         VStack(alignment:.leading,spacing:12){
             Text("Filter loaded titles").font(.headline)
-            TextField("Release year",text:$filter.year)
+            YearRangeSlider(years: $filter.years)
             TextField("Country",text:$filter.country)
             Picker("Original language",selection:$filter.language){
                 Text("Any").tag("")
@@ -103,7 +173,7 @@ struct FilterPanel:View {
             Slider(value:$filter.rating,in:0...10,step:0.5)
             Text("Language lookup sends loaded IMDb IDs to Wikidata. Missing values are excluded when a filter is active.").font(.caption).foregroundStyle(.secondary)
             Button("Reset filters"){filter=DiscoveryFilter()}
-        }.padding(18).frame(width:300)
+        }.padding(18).frame(width:360)
     }
 }
 enum DiscoveryAPI {
