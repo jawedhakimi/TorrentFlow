@@ -79,8 +79,7 @@ struct Inspector:View {
                 if let film=job.film {
                     Text(film.summary).font(.caption)
                     if let url=film.imdbURL {Link("View on IMDb ↗",destination:url)}
-                    if let url=film.trailer {Link("▶ Trailer",destination:url)}
-                    else if let url=film.trailerSearch {Link("Find trailer ↗",destination:url)}
+                    TrailerButton(film:film)
                     if let text=film.description {Text(text).lineLimit(4).font(.caption)}
                 }
                 Button(job.film==nil ? "Match IMDb title…" : "Change IMDb title…"){matching=true}
@@ -92,7 +91,7 @@ struct Inspector:View {
                         .disabled(job.waiting || (job.paused && !s.complete))
                     if !s.complete {Text(job.paused ? "Resume the transfer to watch." : "Playback waits for verified pieces. Keep TorrentFlow open.").font(.caption)}
                 } else if s.files.isEmpty {Text("Waiting for the file list…").font(.caption)}
-                if !playbackError.isEmpty {Text(playbackError).foregroundStyle(.red)}
+                if !playbackError.isEmpty {Text(playbackError).foregroundStyle(.white)}
                 if let date=job.scheduled { Text(date.formatted()) }
                 if !job.tag.isEmpty {Label(job.tag,systemImage:"tag")}
                 LabeledContent("Connected seeds",value:String(s.value("seeds")))

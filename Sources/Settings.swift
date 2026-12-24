@@ -88,7 +88,7 @@ struct FlowSettings:View {
                     if !vpn.isEmpty && !services.contains(where:{$0.id==vpn}) {Text("Unavailable").tag(vpn)}
                 }.task {services=(try? await Task.detached{try VPNService.list()}.value) ?? []}
                 Text("The app polls macOS and pauses transfers if the profile disconnects. Active streams stop. This cannot guarantee traffic routing or prevent every leak.").font(.caption)
-                if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.orange)}
+                if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white)}
             }
             Section("Storage"){
                 LabeledContent("Saved transfer data",value:bytes(lib.jobs.reduce(0){$0+(lib.snapshots[$1.id]?.value("done") ?? 0)}))

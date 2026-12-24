@@ -1,5 +1,9 @@
 # TorrentFlow
 
+## Pixel interface
+
+The macOS interface uses monochrome pixel icons, bitmap section headings, high-contrast selection and stepped corners. Catalog images, video, custom subtitle colors and embedded web content retain their own colors.
+
 ## Project layout
 
 - `Sources/` contains the app, torrent engine, and bundled icon.
@@ -10,7 +14,7 @@
 
 ## Installation
 
-Open build/TorrentFlow-2.2.1-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
+Open build/TorrentFlow-2.2.3-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
 
 To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/standalone/TorrentFlow.app. The separate build.sh script produces a development build only.
 
@@ -41,7 +45,7 @@ Watch starts one temporary peer-to-peer stream. The player requests ranges and a
 
 Select a TV episode and click Download season to review its season. The highest-ranked matching indexed source for each episode is selected using your quality and text filters. Deselect episodes or change the folder before confirming. Missing or unindexed episodes are skipped. Files in the same torrent share a transfer. Stop a temporary stream first if it uses the same torrent.
 
-Trailer opens a Cinemeta-provided YouTube link. Find trailer opens a YouTube search when no direct link is available.
+Trailer opens an in-app window with a 1280 × 720 video area and no fullscreen button. The video scales down proportionally on smaller displays. It uses the Cinemeta video ID and YouTube’s privacy-enhanced embed. If an embed is unavailable, choose Find trailer to search YouTube in the same viewer. Titles without a video ID open search directly. Search sends the title and year to YouTube. Closing the trailer window stops playback. The viewer uses temporary website storage and blocks new windows. YouTube may show ads, require consent or restrict some videos.
 
 ## VPN
 

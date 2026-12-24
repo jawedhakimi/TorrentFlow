@@ -45,7 +45,7 @@ struct VPNPanel:View {
                 }
             }
             if services.isEmpty && !busy {Text("No compatible VPN profiles found. Configure one in System Settings or your VPN app.")}
-            if !issue.isEmpty {Text(issue).foregroundStyle(.orange)}
+            if !issue.isEmpty {Text(issue).foregroundStyle(.white)}
             Text("Choose a required VPN in Settings → Transfers to pause on disconnect. Routing depends on your VPN provider.").font(.caption)
             HStack{
                 Link("VPN Settings",destination:URL(string:"x-apple.systempreferences:com.apple.NetworkExtensionSettings-Settings.extension")!)

@@ -6,16 +6,16 @@ struct TransferMini:View {
     var body:some View {
         VStack(alignment:.leading,spacing:14){
             HStack{
-                Text("TorrentFlow").font(.headline)
+                PixelHeading("TorrentFlow",unit:1.5)
                 Spacer()
                 Button("Open"){openWindow(id:"main");NSApp.activate(ignoringOtherApps:true)}
             }
             let current=Playback.shared.jobID
             Text(Preferences.privateMode ? "Private viewing":lib.snapshots[current]?.name ?? "Nothing playing").lineLimit(2)
             HStack{
-                Button{Playback.shared.command("back")}label:{Image(systemName:"gobackward.10")}
+                Button{Playback.shared.command("back")}label:{PixelGlyph("gobackward.10")}
                 Button{Playback.shared.command("toggle")}label:{Image(systemName:"playpause.fill")}
-                Button{Playback.shared.command("next")}label:{Image(systemName:"goforward.10")}
+                Button{Playback.shared.command("next")}label:{PixelGlyph("goforward.10")}
                 Spacer()
                 Button("Player"){Playback.shared.command("show")}
             }.disabled(current.isEmpty)
@@ -25,7 +25,7 @@ struct TransferMini:View {
                 Spacer()
                 Text("↑ "+bytes(lib.total("up"))+"/s")
             }.monospacedDigit()
-            if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.orange)}
+            if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white)}
             ForEach(lib.jobs.filter{lib.snapshots[$0.id]?.complete==false}.prefix(4)){job in
                 if let s=lib.snapshots[job.id] {
                     Text(s.name).lineLimit(1)
@@ -54,10 +54,10 @@ struct DownloadedLibrary:View {
                                 ZStack{
                                     AsyncImage(url:job.film?.poster.flatMap(URL.init(string:))){img in
                                         img.resizable().scaledToFill()
-                                    }placeholder:{Color.teal.opacity(0.25)}
+                                    }placeholder:{Color.white.opacity(0.25)}
                                     .frame(width:158,height:230).clipped()
                                     Image(systemName:"play.circle.fill").font(.largeTitle).shadow(radius:6)
-                                }.clipShape(RoundedRectangle(cornerRadius:12))
+                                }.clipShape(PixelFrame())
                             }.buttonStyle(.plain)
                             Text(s.name).lineLimit(1)
                             HStack{
@@ -112,8 +112,8 @@ struct YearRangeSlider: View {
                     let left = 9 + CGFloat(years.lowerBound - bounds.lowerBound) * scale
                     let right = 27 + CGFloat(years.upperBound - bounds.lowerBound) * scale
                     ZStack(alignment: .leading) {
-                        Capsule().fill(.secondary.opacity(0.3)).frame(height: 4)
-                        Capsule().fill(Color.teal).frame(width: right - left, height: 4).offset(x: left)
+                        Rectangle().fill(.secondary.opacity(0.3)).frame(height: 4)
+                        Rectangle().fill(Color.white).frame(width: right - left, height: 4).offset(x: left)
                         thumb(active: drag?.start == true).offset(x: left - 8)
                         thumb(active: drag?.start == false).offset(x: right - 8)
                     }
@@ -152,8 +152,8 @@ struct YearRangeSlider: View {
     }
 
     private func thumb(active: Bool) -> some View {
-        Circle().fill(.white).frame(width: 16, height: 16)
-            .overlay(Circle().strokeBorder(Color.teal, lineWidth: active ? 4 : 2))
+        Rectangle().fill(.white).frame(width: 16, height: 16)
+            .overlay(Rectangle().strokeBorder(Color.black, lineWidth: active ? 4 : 2))
             .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
     }
 }
@@ -255,7 +255,7 @@ struct AirCalendar:View {
             List(rows){item in
                 Button{select(item.film)}label:{
                     HStack{
-                        Text(item.date).monospacedDigit().foregroundStyle(.mint)
+                        Text(item.date).monospacedDigit().foregroundStyle(.white)
                         Text(item.film.name).bold()
                         Text(item.title).foregroundStyle(.secondary)
                     }.padding(.vertical,6)
@@ -331,8 +331,8 @@ struct SimilarTitles:View {
                             VStack{
                                 AsyncImage(url:movie.poster.flatMap(URL.init(string:))){img in
                                     img.resizable().scaledToFill()
-                                }placeholder:{Color.teal}
-                                .frame(width:90,height:130).clipShape(RoundedRectangle(cornerRadius:7))
+                                }placeholder:{Color.gray}
+                                .frame(width:90,height:130).clipShape(PixelFrame())
                                 Text(movie.name).lineLimit(1).font(.caption)
                             }.frame(width:90)
                         }.buttonStyle(.plain)

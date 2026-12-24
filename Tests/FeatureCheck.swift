@@ -6,6 +6,20 @@ import SwiftUI
         let manager=FileManager.default
         try manager.createDirectory(at:storage,withIntermediateDirectories:true)
         let sample=Film(id:"tt1160419",name:"Dune",type:"movie",poster:nil,background:nil,description:nil,releaseInfo:"2021",imdbRating:"8.0",country:"United States",genres:["Drama"])
+        var trailerFilm=sample
+        precondition(trailerFilm.trailer == nil && TrailerWebView.allowed(trailerFilm.trailerSearch))
+        trailerFilm.trailerStreams=[Film.Trailer(ytId:"../invalid/"), Film.Trailer(ytId:"abc12345_-Z")]
+        guard let embed=trailerFilm.trailer else {fatalError("Valid trailer missing")}
+        precondition(embed.host=="www.youtube-nocookie.com" && embed.path=="/embed/abc12345_-Z")
+        precondition(URLComponents(url:embed,resolvingAgainstBaseURL:false)?.queryItems?.contains(URLQueryItem(name:"fs",value:"0")) == true)
+        precondition(TrailerViewer.videoSize(in:CGSize(width:1440,height:850)) == CGSize(width:1280,height:720))
+        let compact=TrailerViewer.videoSize(in:CGSize(width:1024,height:650))
+        precondition(compact.width<=1024 && compact.height+48<=650 && compact.width*9==compact.height*16)
+        precondition(TrailerWebView.request(for:embed).value(forHTTPHeaderField:"Referer") != nil)
+        precondition(TrailerWebView.allowed(embed))
+        precondition(!TrailerWebView.allowed(URL(string:"https://youtube.com.example.org/")))
+        precondition(!TrailerWebView.allowed(URL(string:"http://youtube.com/")))
+        print("Trailer validation, embedded viewer and search routing passed")
         let filter=DiscoveryFilter(years:2021...2021,country:"United",language:"English",rating:7.5)
         precondition(filter.matches(sample,["English"]) && !filter.matches(sample,["Spanish"]))
         precondition(DiscoveryFilter(years: 2000...2021).matches(sample, []))
