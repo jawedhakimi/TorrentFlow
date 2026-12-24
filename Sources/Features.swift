@@ -79,9 +79,9 @@ final class Shelf:ObservableObject {
 extension SourceRank {
     var health:(String,Color) {
         guard let seeds else{return ("Unknown",.gray)}
-        if seeds<5 {return ("Low",.red)}
-        if seeds<30 || (gigabytes ?? 0)>Double(seeds) {return ("Fair",.orange)}
-        return ("Good",.green)
+        if seeds<5 {return ("Low",Color(white:0.65))}
+        if seeds<30 || (gigabytes ?? 0)>Double(seeds) {return ("Fair",Color(white:0.82))}
+        return ("Good",.white)
     }
 }
 

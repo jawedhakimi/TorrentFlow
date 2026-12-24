@@ -23,8 +23,10 @@
 		BA39D21805AAC8F954ED3457 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55E8E799C1E7CCC9814F91FE /* Library.swift */; };
 		BC5AA5674F554348C06757F5 /* Details.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FD3D3D2B2B64DD8157F6F2B /* Details.swift */; };
 		C0A1B27508422F8FAFDFE784 /* Cinema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67519DEF0B1ED13DB80CBD06 /* Cinema.swift */; };
+		CE3CF5713B960293EC972C90 /* Trailer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0D04B1C46E6C36ACD69DBDE /* Trailer.swift */; };
 		D2DD60FB424F0D38734ADBCD /* VPN.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631E72818AC38749753E620F /* VPN.swift */; };
 		E84F0090AC57D8658A463F35 /* Features.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD019A7DD74FA930FA78448 /* Features.swift */; };
+		E884C9B9295A5E842393A2B5 /* Pixel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E562BE076ADC94062BC52AA3 /* Pixel.swift */; };
 		EDA038C7F190FA0171E60864 /* TorrentFlow.icns in Resources */ = {isa = PBXBuildFile; fileRef = DA633ED07128D8A41C5830DC /* TorrentFlow.icns */; };
 /* End PBXBuildFile section */
 
@@ -62,6 +64,8 @@
 		C6823C88F403C835721B7219 /* MoviePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoviePlayer.swift; sourceTree = "<group>"; };
 		DA633ED07128D8A41C5830DC /* TorrentFlow.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = TorrentFlow.icns; sourceTree = "<group>"; };
 		E0ABC906CC333743841CD74C /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		E0D04B1C46E6C36ACD69DBDE /* Trailer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trailer.swift; sourceTree = "<group>"; };
+		E562BE076ADC94062BC52AA3 /* Pixel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pixel.swift; sourceTree = "<group>"; };
 		F0A05101B948CF981CB65C28 /* Season.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Season.swift; sourceTree = "<group>"; };
 		F97FDCF450256BABA424A2CC /* Playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playback.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -111,11 +115,13 @@
 				0A67DF22CE92E4715A2C88C6 /* Info.plist */,
 				55E8E799C1E7CCC9814F91FE /* Library.swift */,
 				C6823C88F403C835721B7219 /* MoviePlayer.swift */,
+				E562BE076ADC94062BC52AA3 /* Pixel.swift */,
 				F97FDCF450256BABA424A2CC /* Playback.swift */,
 				946B2D3943F5624AC15C74E1 /* PlayerExtras.swift */,
 				F0A05101B948CF981CB65C28 /* Season.swift */,
 				720CE0E9C1700E1DEC5E0B72 /* Settings.swift */,
 				DA633ED07128D8A41C5830DC /* TorrentFlow.icns */,
+				E0D04B1C46E6C36ACD69DBDE /* Trailer.swift */,
 				631E72818AC38749753E620F /* VPN.swift */,
 			);
 			path = Sources;
@@ -207,10 +213,12 @@
 				E84F0090AC57D8658A463F35 /* Features.swift in Sources */,
 				BA39D21805AAC8F954ED3457 /* Library.swift in Sources */,
 				1D8A653228EBC3ABC4C0FFED /* MoviePlayer.swift in Sources */,
+				E884C9B9295A5E842393A2B5 /* Pixel.swift in Sources */,
 				0EE85933F5C27875E8AF4BDF /* Playback.swift in Sources */,
 				5ECA83F9F31659D23BA8BC02 /* PlayerExtras.swift in Sources */,
 				5BA825BCDBA2187F4B83CDA8 /* Season.swift in Sources */,
 				27C186E4BB37BBADC9A4561D /* Settings.swift in Sources */,
+				CE3CF5713B960293EC972C90 /* Trailer.swift in Sources */,
 				D2DD60FB424F0D38734ADBCD /* VPN.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

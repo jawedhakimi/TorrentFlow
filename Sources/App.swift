@@ -6,14 +6,14 @@ import AVKit
     @StateObject var library = Library()
     var body: some Scene {
         Window("TorrentFlow",id:"main"){
-            Dashboard(lib:library)
+            Dashboard(lib:library).pixelTheme()
                 .frame(minWidth:850,minHeight:520)
         }.defaultSize(width:1080,height:670)
         .commands { ShortcutHelpCommands() }
 
-        Settings {FlowSettings(lib:library)}
+        Settings {FlowSettings(lib:library).pixelTheme()}
         MenuBarExtra("TorrentFlow",systemImage:"arrow.down.circle"){
-            TransferMini(lib:library)
+            TransferMini(lib:library).pixelTheme()
         }.menuBarExtraStyle(.window)
         Window("Keyboard Shortcuts",id:"player-shortcuts"){
             VStack(alignment:.leading,spacing:16){
@@ -21,7 +21,7 @@ import AVKit
                 Text("Use these keys while the video player is active.").foregroundStyle(.secondary)
                 Divider()
                 PlayerShortcutList()
-            }.padding(24).frame(width:490)
+            }.padding(24).frame(width:490).pixelTheme()
         }.windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
     }
@@ -78,11 +78,13 @@ struct Dashboard:View {
             selected=lib.jobs.first{matches($0,key)}?.id
         } label:{
             HStack{
-                Label(name,systemImage:icon)
+                PixelGlyph(icon).accessibilityHidden(true)
+                Text(name).lineLimit(1).font(.system(size:12, weight:.medium, design:.monospaced))
                 Spacer()
-                if let count {Text(String(count)).monospacedDigit().foregroundStyle(.secondary)}
+                if let count {Text(String(count)).monospacedDigit()}
             }.padding(.horizontal,7).padding(.vertical,6)
-            .background(section==key ? Color.accentColor.opacity(0.24) : Color.clear,in:RoundedRectangle(cornerRadius:7))
+            .foregroundStyle(section==key ? Color.black : Color.white.opacity(0.88))
+            .background(section==key ? Color.white : Color.clear,in:PixelFrame())
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(section==key ? .isSelected : [])
     }
@@ -91,17 +93,17 @@ struct Dashboard:View {
             sidebarNavigation
             Divider()
             transferStatus.fixedSize(horizontal: false, vertical: true)
-        }.navigationSplitViewColumnWidth(min:170,ideal:195)
+        }.background(Color(white:0.065)).navigationSplitViewColumnWidth(min:178,ideal:205)
     }
 
     private var sidebarNavigation: some View {
         ScrollView{
             VStack(alignment:.leading,spacing:2){
-                SettingsLink {Label(profile,systemImage:"person.circle")}.buttonStyle(.plain)
-                if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.orange).font(.caption)}
-                Text("Watch").font(.caption.bold()).foregroundStyle(.secondary)
+                SettingsLink {HStack{PixelGlyph("user");Text(profile).lineLimit(1)}}.buttonStyle(.plain)
+                if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white).font(.caption)}
+                PixelHeading("Watch",unit:1.5).padding(.vertical,7).foregroundStyle(.secondary)
                 ForEach(browse,id:\.self){name in destinationRow(name,browseIcons[browse.firstIndex(of:name)!],name)}
-                Text("Library").font(.caption.bold()).foregroundStyle(.secondary).padding(.top,10)
+                PixelHeading("Library",unit:1.5).padding(.bottom,7).foregroundStyle(.secondary).padding(.top,10)
                 ForEach(groups,id:\.self){name in
                     destinationRow(name,icons[groups.firstIndex(of:name)!],name,lib.jobs.filter{matches($0,name)}.count)
                 }
@@ -114,7 +116,7 @@ struct Dashboard:View {
 
     private var transferStatus: some View {
         VStack(alignment:.leading){
-            Text("Download · 60 seconds").font(.caption).foregroundStyle(.secondary)
+            HStack {PixelHeading("Transfer",unit:1.5);Spacer();Text("60s").font(.caption).foregroundStyle(.secondary)}
             Canvas { context,size in
                 let peak = Double(max(1,lib.history.max() ?? 1))
                 var line = Path()
@@ -122,18 +124,18 @@ struct Dashboard:View {
                     let point = CGPoint(x:Double(i+60-lib.history.count)*size.width/60,y:(1-Double(n)/peak)*size.height)
                     if i==0 {line.move(to:point)} else {line.addLine(to:point)}
                 }
-                context.stroke(line,with:.color(.teal),lineWidth:2)
-            }.frame(height:48)
-            Text("↓ "+bytes(lib.total("down"))+"/s").foregroundStyle(.teal)
-            Text("↑ "+bytes(lib.total("up"))+"/s").foregroundStyle(.blue)
+                context.stroke(line,with:.color(.white),lineWidth:2)
+            }.frame(height:36)
+            Text("↓ "+bytes(lib.total("down"))+"/s").foregroundStyle(.white)
+            Text("↑ "+bytes(lib.total("up"))+"/s").foregroundStyle(.white)
             if let stream=lib.stream {
                 Text(stream.displayName ?? "Streaming").lineLimit(1)
                 Text(lib.streamingStatus).font(.caption)
                 Button("Stop streaming"){lib.stopStream()}.disabled(lib.saving != nil)
             }
-            Button("VPN…",systemImage:"network"){vpn=true}
+            Button { vpn=true } label: { HStack { PixelGlyph("globe",size:14);Text("VPN…") } }
             Button("Bandwidth limits…"){limits=true}.padding(.top,6)
-        }.monospacedDigit().frame(maxWidth:.infinity,alignment:.leading).padding()
+        }.monospacedDigit().frame(maxWidth:.infinity,alignment:.leading).padding(12)
     }
     func rowActions(_ j:Transfer,_ s:Stats)->some View {
         let resume=j.paused || j.waiting
@@ -161,7 +163,7 @@ struct Dashboard:View {
             let s = stats(j)
             VStack(alignment:.leading,spacing:9){
                 HStack{
-                    Image(systemName:s.complete ? "checkmark.circle.fill":"arrow.down.doc").foregroundStyle(s.complete ? Color.green : .teal)
+                    Image(systemName:s.complete ? "checkmark.circle.fill":"arrow.down.doc").foregroundStyle(s.complete ? Color.white : .gray)
                     Text(j.displayName ?? j.film?.name ?? s.name).font(.headline).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(s.progress,format:.percent.precision(.fractionLength(1))).monospacedDigit()
@@ -173,7 +175,7 @@ struct Dashboard:View {
                     }
                 }
                 rowActions(j,s)
-                ProgressView(value:s.progress).tint(s.complete ? .green : .teal)
+                ProgressView(value:s.progress).tint(s.complete ? .white : .gray)
                 HStack{
                     Text(s.state(j)).lineLimit(1)
                     Spacer()
@@ -199,10 +201,15 @@ struct Dashboard:View {
     }
     @ToolbarContentBuilder var actions:some ToolbarContent {
         ToolbarItemGroup {
-            Button("Add transfer",systemImage:"plus"){add()}.keyboardShortcut("n")
-            Button("Open torrent",systemImage:"folder.badge.plus"){if let path = choose(false){add(path)}}.keyboardShortcut("o")
-            Button("Pause or resume",systemImage:(current?.paused == true || current?.waiting == true) ? "play.fill":"pause.fill"){if let j=current{toggle(j)}}.disabled(current==nil)
-            Button("Remove",systemImage:"minus.circle"){removing=current}.disabled(current==nil)
+            Button { add() } label: { PixelGlyph("plus") }
+                .help("Add transfer").accessibilityLabel("Add transfer").keyboardShortcut("n")
+            Button { if let path = choose(false) { add(path) } } label: { PixelGlyph("folder.badge.plus") }
+                .help("Open torrent").accessibilityLabel("Open torrent").keyboardShortcut("o")
+            Button { if let j=current { toggle(j) } } label: {
+                PixelGlyph((current?.paused == true || current?.waiting == true) ? "play.fill":"pause.fill")
+            }.help("Pause or resume").accessibilityLabel("Pause or resume").disabled(current==nil)
+            Button { removing=current } label: { PixelGlyph("minus.circle") }
+                .help("Remove").accessibilityLabel("Remove").disabled(current==nil)
         }
     }
     func addSeason(_ jobs:[Transfer]){

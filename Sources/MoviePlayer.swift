@@ -515,14 +515,14 @@ fileprivate final class Controls: ObservableObject {
     }
 }
 
-fileprivate let gold=Color(red:1,green:0.82,blue:0.49)
+fileprivate let highlightInk=Color.white
 fileprivate struct IconStyle:ButtonStyle {
     let active:Bool
     func makeBody(configuration:Configuration)->some View {
         configuration.label
-            .foregroundStyle(active ? gold : Color.white)
+            .foregroundStyle(active ? Color.black : Color.white)
             .frame(width:36,height:38)
-            .background(Circle().fill(.white.opacity(configuration.isPressed ? 0.22 : active ? 0.12 : 0)))
+            .background(PixelFrame().fill(.white.opacity(active ? 1 : configuration.isPressed ? 0.22 : 0)))
             .contentShape(Rectangle())
     }
 }
@@ -541,7 +541,7 @@ struct PlayerShortcutList:View {
         Grid(alignment:.leading,horizontalSpacing:22,verticalSpacing:9){
             ForEach(shortcuts.indices,id:\.self){index in
                 GridRow {
-                    Text(shortcuts[index].0).monospaced().foregroundStyle(scheme == .dark ? gold : Color.accentColor)
+                    Text(shortcuts[index].0).monospaced().foregroundStyle(scheme == .dark ? highlightInk : Color.black)
                     Text(shortcuts[index].1)
                 }
             }
@@ -557,7 +557,7 @@ fileprivate struct PlayerOverlay:View {
     @AppStorage("captionColor") private var tint="White"
     @AppStorage("captionBackground") private var opacity=0.25
     private func icon(_ symbol:String,_ title:String,_ active:Bool=false,_ tap:@escaping()->Void)->some View {
-        Button(action:tap){Image(systemName:symbol).font(.system(size:20,weight:.medium))}
+        Button(action:tap){PixelGlyph(symbol,size:21)}
             .buttonStyle(IconStyle(active:active)).help(title).accessibilityLabel(title)
     }
     private func time(_ seconds:Int)->String{
@@ -568,9 +568,9 @@ fileprivate struct PlayerOverlay:View {
             let width=max(1,geo.size.width)
             let x=min(1,max(0,fraction))*width
             ZStack(alignment:.leading){
-                Capsule().fill(.white.opacity(0.25)).frame(height:volume ? 4:6)
-                Capsule().fill(volume ? .white:gold).frame(width:x,height:volume ? 4:6)
-                Circle().fill(volume ? .white:gold).overlay(Circle().strokeBorder(.white,lineWidth:volume ? 0:3))
+                Rectangle().fill(.white.opacity(0.25)).frame(height:volume ? 4:6)
+                Rectangle().fill(.white).frame(width:x,height:volume ? 4:6)
+                Rectangle().fill(.white).overlay(Rectangle().strokeBorder(.black,lineWidth:volume ? 0:3))
                     .frame(width:volume ? 10:17).offset(x:x-(volume ? 5:8.5))
             }.frame(maxHeight:.infinity).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged{value in
@@ -647,7 +647,7 @@ fileprivate struct PlayerOverlay:View {
                 Text(value).monospacedDigit()
                 Spacer()
                 Button{step(1)}label:{Image(systemName:"plus").frame(width:30,height:28)}.accessibilityLabel("Increase "+title)
-            }.buttonStyle(.plain).background(.white.opacity(0.08),in:Capsule())
+            }.buttonStyle(.plain).background(.white.opacity(0.08),in:PixelFrame())
         }
     }
     private func delayControl(_ audio:Bool)->some View {
@@ -661,8 +661,8 @@ fileprivate struct PlayerOverlay:View {
                     if !detail.isEmpty {Text(detail).lineLimit(1).font(.caption).foregroundStyle(.secondary)}
                 }
                 Spacer(minLength:4)
-                if selected {Circle().fill(Color(red:0.93,green:0.24,blue:0.34)).frame(width:8,height:8)}
-            }.padding(9).background(.white.opacity(selected ? 0.09:0),in:RoundedRectangle(cornerRadius:10)).contentShape(Rectangle())
+                if selected {Circle().fill(Color.white).frame(width:8,height:8)}
+            }.padding(9).background(.white.opacity(selected ? 0.09:0),in:PixelFrame()).contentShape(Rectangle())
         }.buttonStyle(.plain).help(label)
     }
     private var subtitles:some View {
@@ -700,9 +700,9 @@ fileprivate struct PlayerOverlay:View {
                     VStack(alignment:.leading,spacing:8){
                         adjustment("Subtitle size","\(model.scale)%"){model.owner?.setSubtitleSize(model.scale+$0*5)}
                         Slider(value:Binding(get:{Double(model.scale)},set:{model.owner?.setSubtitleSize(Int($0))}),in:50...200,step:5)
-                            .tint(gold).accessibilityLabel("Subtitle size")
+                            .tint(highlightInk).accessibilityLabel("Subtitle size")
                         Button("Reset to 75%"){model.owner?.setSubtitleSize(SubtitleSize.standard)}
-                            .buttonStyle(.plain).foregroundStyle(gold)
+                            .buttonStyle(.plain).foregroundStyle(highlightInk)
                         delayControl(false)
                         adjustment("Vertical position","\(model.lift)%"){model.lift=min(80,max(0,model.lift+$0*5))}
                             .disabled(model.textName.isEmpty)
@@ -732,13 +732,13 @@ fileprivate struct PlayerOverlay:View {
             }
         case .speed:
             Text(String(format:"%.3g×",model.speed)).font(.title3.bold()).frame(maxWidth:.infinity)
-            Slider(value:Binding(get:{model.speed},set:{model.owner?.setRate($0)}),in:0.5...4,step:0.05).tint(gold).accessibilityLabel("Playback speed")
+            Slider(value:Binding(get:{model.speed},set:{model.owner?.setRate($0)}),in:0.5...4,step:0.05).tint(highlightInk).accessibilityLabel("Playback speed")
             HStack{
                 ForEach([0.5,1,1.25,1.5,1.75,2,4],id:\.self){speed in
                     Button{model.owner?.setRate(speed)} label:{
                         Text(String(format:"%g×",speed)).frame(maxWidth:.infinity).padding(.vertical,6)
-                            .foregroundStyle(abs(model.speed-speed)<0.001 ? gold : Color.white)
-                            .background(.white.opacity(abs(model.speed-speed)<0.001 ? 0.1:0),in:Capsule())
+                            .foregroundStyle(abs(model.speed-speed)<0.001 ? highlightInk : Color.gray)
+                            .background(.white.opacity(abs(model.speed-speed)<0.001 ? 0.1:0),in:PixelFrame())
                     }.buttonStyle(.plain)
                 }
             }
@@ -785,9 +785,9 @@ fileprivate struct PlayerOverlay:View {
                 Button{model.panel=nil}label:{Image(systemName:"xmark").frame(width:22,height:22)}.buttonStyle(.plain).accessibilityLabel("Close")
             }
             contents(panel)
-            if !model.notice.isEmpty {Text(model.notice).foregroundStyle(gold).font(.caption)}
+            if !model.notice.isEmpty {Text(model.notice).foregroundStyle(highlightInk).font(.caption)}
         }.padding(18).frame(width:panel.width)
-        .background(Color(red:0.055,green:0.155,blue:0.145).opacity(0.98),in:RoundedRectangle(cornerRadius:15))
+        .background(Color(white:0.08).opacity(0.98),in:PixelFrame())
         .shadow(color:.black.opacity(0.38),radius:12,y:4)
     }
     var body:some View {
@@ -797,7 +797,7 @@ fileprivate struct PlayerOverlay:View {
                     let size=max(14,geo.size.width*0.031)*Double(model.scale)/100
                     Text(model.caption).font(fontName=="System" ? .system(size:size,weight:.semibold):.custom(fontName,size:size))
                         .foregroundStyle(CaptionStyle.colors[tint] ?? Color.white)
-                        .padding(4).background(.black.opacity(opacity),in:RoundedRectangle(cornerRadius:4))
+                        .padding(4).background(.black.opacity(opacity),in:PixelFrame())
                         .multilineTextAlignment(.center).shadow(color:.black,radius:2).shadow(color:.black,radius:2)
                         .padding(.horizontal,18).padding(.bottom,max(model.hidden ? 0:108,geo.size.height*Double(model.lift)/100))
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
@@ -823,26 +823,26 @@ fileprivate struct PlayerOverlay:View {
                 if let title=model.nextTitle {
                     HStack(spacing:14){
                         VStack(alignment:.leading,spacing:4){
-                            Text("Up next in \(model.countdown)s").foregroundStyle(gold).font(.headline).monospacedDigit()
+                            Text("Up next in \(model.countdown)s").foregroundStyle(highlightInk).font(.headline).monospacedDigit()
                             Text(title).lineLimit(2)
                         }
                         Spacer()
                         Button("Cancel"){model.owner?.cancelNext()}.buttonStyle(.bordered)
-                        Button("Play Now"){model.owner?.playNext()}.buttonStyle(.borderedProminent).tint(.teal)
+                        Button("Play Now"){model.owner?.playNext()}.buttonStyle(.borderedProminent).tint(Color(white:0.55))
                     }.padding(16).frame(maxWidth:510)
-                    .background(Color(red:0.055,green:0.155,blue:0.145),in:RoundedRectangle(cornerRadius:16))
+                    .background(Color(white:0.08),in:PixelFrame())
                 } else if let panel=model.panel {card(panel).padding(.bottom,5)}
                 else if !model.message.isEmpty {
                     HStack{
                         Text(model.message).lineLimit(1)
                         if model.retry {Button("Retry"){model.owner?.retry()}.buttonStyle(.bordered)}
-                    }.padding(.horizontal,12).padding(.vertical,7).background(.black.opacity(0.68),in:Capsule())
+                    }.padding(.horizontal,12).padding(.vertical,7).background(.black.opacity(0.68),in:PixelFrame())
                 }
                 timeline.fixedSize(horizontal:false,vertical:true)
                 buttons.fixedSize(horizontal:false,vertical:true)
             }.padding(.horizontal,24).padding(.vertical,16)
             }.opacity(model.hidden ? 0:1).allowsHitTesting(!model.hidden).animation(.easeInOut(duration:0.18),value:model.hidden)
-        }.preferredColorScheme(.dark).foregroundStyle(.white)
+        }.pixelTheme().foregroundStyle(.white)
     }
 }
 
@@ -1029,13 +1029,13 @@ fileprivate struct EpisodeBrowser:View {
                                 model.owner?.library?.watch(job)
                             }label:{
                                 HStack{
-                                    Image(systemName:"play.fill").foregroundStyle(gold)
+                                    Image(systemName:"play.fill").foregroundStyle(highlightInk)
                                     if index==0 && source.rank?.recommended==true {
-                                        Image(systemName:"sparkles").foregroundStyle(gold).help("Smart Pick · English")
+                                        Image(systemName:"sparkles").foregroundStyle(highlightInk).help("Smart Pick · English")
                                     }
                                     Text(source.quality).bold()
                                     Text(source.title ?? "").lineLimit(3).font(.caption)
-                                }.padding(7).frame(maxWidth:.infinity,alignment:.leading).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:8))
+                                }.padding(7).frame(maxWidth:.infinity,alignment:.leading).background(.white.opacity(0.06),in:PixelFrame())
                             }.buttonStyle(.plain)
                         }
                     }
@@ -1087,15 +1087,15 @@ fileprivate struct EpisodeBrowser:View {
             HStack{
                 AsyncImage(url:URL(string:episode?.thumbnail ?? model.film?.background ?? "")){img in img.resizable().scaledToFill()}placeholder:{Color.white.opacity(0.07)}
                     .frame(width:88,height:50).clipped().overlay(alignment:.bottomLeading){
-                        if active {ProgressView(value:model.position).tint(gold).padding(5)}
-                    }.clipShape(RoundedRectangle(cornerRadius:6))
+                        if active {ProgressView(value:model.position).tint(highlightInk).padding(5)}
+                    }.clipShape(PixelFrame())
                 VStack(alignment:.leading){
                     Text(episode?.label ?? row?.title ?? "").lineLimit(2).truncationMode(.middle)
                     if let date=episode?.released {Text(String(date.prefix(10))).font(.caption).foregroundStyle(.secondary)}
                 }
                 Spacer()
-                if active {Image(systemName:"play.fill").foregroundStyle(gold)}
-            }.padding(5).background(.white.opacity(active ? 0.1:0),in:RoundedRectangle(cornerRadius:8))
+                if active {Image(systemName:"play.fill").foregroundStyle(highlightInk)}
+            }.padding(5).background(.white.opacity(active ? 0.1:0),in:PixelFrame())
         }.buttonStyle(.plain).disabled(row?.available==false)
     }
 }
