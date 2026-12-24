@@ -185,6 +185,13 @@ struct SourceRank {
     }
 }
 
+extension Film {
+    var releaseYear: Int? {
+        guard let text = releaseInfo, let year = Int(text.prefix(4)), (1800...2999).contains(year) else { return nil }
+        return year
+    }
+}
+
 enum CatalogOrder:String,CaseIterable {
     case standard="Default order"
     case newest="Year · Newest first"
@@ -201,9 +208,7 @@ enum CatalogOrder:String,CaseIterable {
                 guard let text=full?.imdbRating ?? film.imdbRating,let n=Double(text),n>0,n<=10 else{return nil}
                 return n
             }
-            guard let text=film.releaseInfo ?? full?.releaseInfo,
-                  let year=Int(text.prefix(4)),(1800...2999).contains(year) else{return nil}
-            return Double(year)
+            return (film.releaseYear ?? full?.releaseYear).map(Double.init)
         }
         // Keep the provider's order for ties and put missing metadata last either way.
         return films.map{($0,value($0))}.sorted{left,right in
