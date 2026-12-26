@@ -43,13 +43,15 @@ struct Episode: Decodable, Identifiable {
     var label:String { "S\(season) E\(number)   "+(name ?? "") }
 }
 struct Release: Decodable {
-    let name,title,infoHash:String?
+    var name,title,infoHash:String?
     let fileIdx:Int?
     struct Hints:Decodable {let videoSize:Double?}
+    var provider:String?
+    var description:String?
     var seeders:Int?
     var behaviorHints:Hints?
     private(set) var rank:SourceRank?
-    enum CodingKeys:String,CodingKey {case name,title,infoHash,fileIdx,seeders,behaviorHints}
+    enum CodingKeys:String,CodingKey {case name,title,description,infoHash,fileIdx,seeders,behaviorHints}
 
     static func ranked(_ items:[Release])->[Release] {
         let wanted=UserDefaults.standard.string(forKey:"quality") ?? "Auto"
@@ -105,6 +107,79 @@ enum Catalog {
         let extra=params.isEmpty ? "" : "/"+params.joined(separator:"&")
         return try await fetch(base+"/catalog/"+type+"/top"+extra+".json",as:Page.self).metas
     }
+    static func tvMaze(_ term:String) async throws ->[Film] {
+        struct Hit:Decodable {
+            struct Show:Decodable {
+                struct External:Decodable {let imdb:String?}
+                struct Image:Decodable {let medium:String?}
+                let name:String
+                let premiered,language:String?
+                let genres:[String]?
+                let externals:External?
+                let image:Image?
+            }
+            let show:Show
+        }
+        let query=term.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""
+        let hits=try await fetch("https://api.tvmaze.com/search/shows?q="+query,as:[Hit].self)
+        return hits.compactMap{hit in
+            let show=hit.show
+            guard let id=show.externals?.imdb,id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil else{return nil}
+            return Film(id:id,name:show.name,type:"series",poster:show.image?.medium,background:nil,
+                        description:nil,releaseInfo:show.premiered.map{String($0.prefix(4))},imdbRating:nil,
+                        language:show.language,genres:show.genres)
+        }
+    }
+
+    struct SearchManifest:Decodable {
+        struct Entry:Decodable {
+            struct Parameter:Decodable {let name:String;let isRequired:Bool?}
+            let type,id:String
+            let extra:[Parameter]?
+            let extraSupported,extraRequired:[String]?
+            var searchable:Bool {
+                guard ["movie","series"].contains(type),id.range(of:"^[A-Za-z0-9_.:-]+$",options:.regularExpression) != nil,
+                      id != ".",id != ".." else{return false}
+                let supported=(extra?.map(\.name) ?? [])+(extraSupported ?? [])
+                let required=(extra?.filter{$0.isRequired==true}.map(\.name) ?? [])+(extraRequired ?? [])
+                return supported.contains("search") && required.allSatisfy{$0=="search"}
+            }
+        }
+        let catalogs:[Entry]
+    }
+    static func searchEntries(_ manifest:String) async throws ->[SearchManifest.Entry] {
+        guard validManifest(manifest) else{throw URLError(.badURL)}
+        let response=try await fetch(manifest,as:SearchManifest.self)
+        return response.catalogs.filter(\.searchable)
+    }
+    static func addonSearch(_ manifest:String,_ term:String,page:String) async throws ->[Film] {
+        struct Page:Decodable {
+            struct Meta:Decodable {
+                let id,name,poster,background,description,releaseInfo:String?
+                let genres:[String]?
+            }
+            let metas:[Meta]
+        }
+        let entries=try await searchEntries(manifest)
+        let query=term.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""
+        let root=String(manifest.dropLast("manifest.json".count))
+        var films=[Film](),success=false
+        for kind in ["movie","series"] {
+            if page=="Movies" && kind=="series" || page=="TV Shows" && kind=="movie" {continue}
+            guard let entry=entries.first(where:{$0.type==kind}) else{continue}
+            let path=root+"catalog/"+kind+"/"+entry.id+"/search="+query+".json"
+            try Task.checkCancellation()
+            guard let result=try? await fetch(path,as:Page.self) else{continue}
+            success=true
+            films+=result.metas.compactMap{item in
+                guard let id=item.id,id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil,let name=item.name else{return nil}
+                return Film(id:id,name:name,type:kind,poster:item.poster,background:item.background,
+                            description:item.description,releaseInfo:item.releaseInfo,imdbRating:nil,genres:item.genres)
+            }
+        }
+        guard success else{throw URLError(.resourceUnavailable)}
+        return films
+    }
     static func details(_ film:Film) async throws ->Film {
         struct Item:Decodable {let meta:Film}
         return try await fetch(base+"/meta/"+film.type+"/"+film.id+".json",as:Item.self).meta
@@ -113,11 +188,61 @@ enum Catalog {
         struct Details:Decodable {struct Meta:Decodable{let videos:[Episode]?};let meta:Meta}
         return try await fetch(base+"/meta/series/"+id+".json",as:Details.self).meta.videos ?? []
     }
+    static func exactFirst(_ rows:[Film],query:String)->[Film] {
+        func key(_ value:String)->String {
+            value.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+                .filter{$0.isLetter || $0.isNumber}
+        }
+        let term=key(query)
+        guard !term.isEmpty else{return rows}
+        var first=[Film](),others=[Film]()
+        for row in rows {
+            if key(row.name)==term || row.id==term {first.append(row)}else{others.append(row)}
+        }
+        return first+others
+    }
+
+    static func validManifest(_ value:String)->Bool {
+        guard let url=URLComponents(string:value),url.scheme=="https",let host=url.host,!host.isEmpty,
+              url.user==nil,url.password==nil,url.query==nil,url.fragment==nil else{return false}
+        return value.hasSuffix("/manifest.json")
+    }
+    static func providers(_ primary:String,_ additional:String)->[String] {
+        var seen=Set<String>()
+        return ([primary]+additional.components(separatedBy:.newlines)).filter{validManifest($0) && seen.insert($0).inserted}
+    }
+    static func merged(_ items:[Release])->[Release] {
+        var seen=Set<String>()
+        return Release.ranked(items).filter{
+            seen.insert(($0.infoHash ?? "").lowercased()+":"+String($0.fileIdx ?? -1)).inserted
+        }
+    }
     static func releases(_ manifest:String,_ type:String,_ id:String) async throws ->[Release] {
         struct Result:Decodable {let streams:[Release]}
-        guard manifest.hasSuffix("/manifest.json"),let url=URL(string:manifest),url.host != nil,url.scheme=="https" else{throw URLError(.badURL)}
-        let path=String(manifest.dropLast("manifest.json".count))+"stream/"+type+"/"+id+".json"
-        return Release.ranked(try await fetch(path,as:Result.self).streams)
+        let sources=providers(manifest,UserDefaults.standard.string(forKey:"extraManifests") ?? "")
+        guard !sources.isEmpty else{throw URLError(.badURL)}
+        return try await withThrowingTaskGroup(of:[Release]?.self){group in
+            for source in sources {
+                group.addTask {
+                    let path=String(source.dropLast("manifest.json".count))+"stream/"+type+"/"+id+".json"
+                    guard let page=try? await fetch(path,as:Result.self) else{return nil}
+                    return page.streams.map{item in
+                        var copy=item
+                        copy.provider=URL(string:source)?.host
+                        copy.title=item.title ?? item.description
+                        return copy
+                    }
+                }
+            }
+            var items=[Release](),failed=false
+            for try await page in group {
+                if let page {items+=page}else{failed=true}
+            }
+            try Task.checkCancellation()
+            let rows=merged(items)
+            if rows.isEmpty && failed {throw URLError(.badServerResponse)}
+            return rows
+        }
     }
 }
 

@@ -192,6 +192,36 @@ enum DiscoveryAPI {
         let (data,_)=try await URLSession.shared.data(for:request)
         return try JSONDecoder().decode(DataSet.self,from:data).results.bindings
     }
+    static func searchTitles(_ term:String) async throws ->[Film] {
+        struct Entity:Decodable {let id:String;let label:String?}
+        struct Results:Decodable {let search:[Entity]}
+        var parts=URLComponents(string:"https://www.wikidata.org/w/api.php")!
+        parts.queryItems=["action":"wbsearchentities","language":"en","format":"json","limit":"20",
+                          "search":term.replacingOccurrences(of:"’",with:"'")].map{URLQueryItem(name:$0.key,value:$0.value)}
+        var request=URLRequest(url:parts.url!,timeoutInterval:12)
+        request.setValue("Pixel/2.3 (https://github.com/jawedhakimi/TorrentFlow)",forHTTPHeaderField:"User-Agent")
+        let (data,_)=try await URLSession.shared.data(for:request)
+        let entities=try JSONDecoder().decode(Results.self,from:data).search.filter{
+            $0.id.range(of:"^Q[0-9]+$",options:.regularExpression) != nil
+        }
+        guard !entities.isEmpty else{return []}
+        let ids=entities.map{"wd:"+$0.id}.joined(separator:" ")
+        let rows=try await query("""
+        SELECT ?item ?kind ?id ?date WHERE {
+          VALUES ?item { \(ids) }
+          VALUES ?kind { wd:Q11424 wd:Q5398426 wd:Q506240 wd:Q24869 }
+          ?item wdt:P31 ?kind; wdt:P345 ?id.
+          OPTIONAL { ?item wdt:P577 ?date }
+        } ORDER BY ?date
+        """)
+        return entities.compactMap{entity in
+            guard let name=entity.label,let row=rows.first(where:{$0["item"]?.value.hasSuffix("/"+entity.id)==true}),
+                  let id=row["id"]?.value,id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil else{return nil}
+            let series=["Q5398426","Q506240"].contains(row["kind"]?.value.components(separatedBy:"/").last ?? "")
+            return Film(id:id,name:name,type:series ? "series":"movie",poster:"https://images.metahub.space/poster/medium/"+id+"/img",
+                        background:nil,description:nil,releaseInfo:row["date"].map{String($0.value.prefix(4))},imdbRating:nil,genres:nil)
+        }
+    }
     static func languages(_ films:[Film]) async throws ->[String:[String]]{
         let ids=films.filter{$0.imdbURL != nil}.map{"\"\($0.id)\""}.joined(separator:" ")
         guard !ids.isEmpty else{return [:]}

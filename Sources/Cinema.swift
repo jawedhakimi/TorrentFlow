@@ -8,6 +8,12 @@ struct Cinema:View {
     let choose:(Transfer)->Void
     @AppStorage("watchlist2"+Preferences.suffix) private var stored=Data()
     @AppStorage("manifest2") private var manifest=Catalog.standard
+    @AppStorage("searchWiki") private var wiki=true
+    @AppStorage("searchMaze") private var maze=true
+    @AppStorage("searchAddon") private var addon=""
+    @ViewState private var lookup=[String]()
+    @ViewState private var looking=false
+    @ViewState private var feedback=""
     @ViewState private var titles=[Film]()
     @ViewState private var offsets=[String:Int]()
     @ObservedObject var shelf=Shelf.shared
@@ -75,7 +81,7 @@ struct Cinema:View {
         if let data=try? JSONEncoder().encode(items){stored=data}
     }
     var body:some View {
-        let ordered=order.sorted(list,details:details)
+        let ordered=Catalog.exactFirst(order.sorted(list,details:details),query:search)
         VStack(spacing:0){
             if page=="Calendar" {
                 AirCalendar(shows:saved,select:{selected=$0})
@@ -101,6 +107,19 @@ struct Cinema:View {
                     .help("Advanced filters").popover(isPresented:$filtering){FilterPanel(filter:$filters)}
                 SettingsLink {PixelGlyph("gear")}.help("Settings")
             }.padding(.horizontal,22).padding(.vertical,14)
+            if !search.isEmpty && !personal && page != "Upcoming" {
+                HStack{
+                    Group {
+                        if wiki {Button("Search Wikidata"){lookup=key+["Wikidata",UUID().uuidString]}}
+                        if maze && page != "Movies" {Button("Search TVmaze"){lookup=key+["TVmaze",UUID().uuidString]}}
+                        if !addon.isEmpty {Button("Search catalog"){lookup=key+["Catalog",UUID().uuidString]}.help(addon)}
+                    }.disabled(looking || busy)
+                    if looking {ProgressView().controlSize(.small)}
+                    Text(feedback).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if filters.active {Button("Clear filters"){filters=DiscoveryFilter()}}
+                }.padding(.horizontal,22).padding(.bottom,10)
+            }
             if !languageIssue.isEmpty {Text(languageIssue).font(.caption)}
             if page=="Collections" {
                 HStack{
@@ -173,6 +192,25 @@ struct Cinema:View {
             }
         }
         .environment(\.colorScheme,.dark)
+        .task(id:key+lookup){
+            guard Array(lookup.dropLast(2))==key,loadedKey==key,!search.isEmpty,!personal,page != "Upcoming" else{return}
+            let provider=lookup[key.count]
+            looking=true;feedback=""
+            defer {if !Task.isCancelled {looking=false}}
+            do {
+                let rows:[Film]
+                switch provider {
+                case "TVmaze": rows=try await Catalog.tvMaze(search)
+                case "Catalog": rows=try await Catalog.addonSearch(addon,search,page:page)
+                default: rows=try await DiscoveryAPI.searchTitles(search)
+                }
+                try Task.checkCancellation()
+                var seen=Set(titles.map(\.id))
+                let fresh=rows.filter{(page != "Movies" || $0.type=="movie") && (page != "TV Shows" || $0.type=="series") && seen.insert($0.id).inserted}
+                titles+=fresh
+                feedback=fresh.isEmpty ? "No additional titles found.":"Added \(fresh.count) from \(provider)."
+            }catch{if !Task.isCancelled {feedback="\(provider) unavailable for this search."}}
+        }
         .task(id:key+[String(retry)]){await load()}
         .task(id:key+[filters.language,String(unfiltered.count)]){
             languageIssue=""
@@ -262,11 +300,6 @@ struct Cinema:View {
                             image.resizable().scaledToFill()
                         }placeholder:{ZStack{Color.gray.opacity(0.2);Image(systemName:"film")}}
                         .frame(width:width,height:width*1.48).clipShape(PixelFrame())
-                        .overlay(alignment:.topTrailing){
-                            if !privacy {PixelGlyph(shelf.seen(f) ? "checkmark":"unwatched", size:13)
-                                .foregroundStyle(shelf.seen(f) ? Color.black:Color.white)
-                                .padding(4).background(shelf.seen(f) ? Color.white:Color.black.opacity(0.75),in:PixelFrame()).padding(7).help(shelf.seen(f) ? "Watched":"Unwatched")}
-                        }
                         Text(f.name).font(.headline).lineLimit(1)
                         HStack(spacing:4){
                             Text(f.releaseInfo ?? "").foregroundStyle(.secondary).lineLimit(1)
@@ -309,6 +342,7 @@ struct Cinema:View {
     func load() async {
         if loadedKey != key {
             loadedKey=key
+            lookup=[];feedback="";looking=false
             selected=nil
             titles=[];details=[:];offsets=[:]
             if !personal && page != "Upcoming" {
@@ -354,6 +388,7 @@ struct SourcePanel:View{
     @ViewState private var person=""
     @ViewState private var moreFilms=[Film]()
     @AppStorage("quality") var preferred="Auto"
+    @AppStorage("extraManifests") private var extra=""
     let manifest:String
     @ViewState var saved:Bool
     let bookmark:()->Void
@@ -414,7 +449,7 @@ struct SourcePanel:View{
         }){
             SeasonPanel(film:film,episodes:episodes.filter{$0.season==currentEpisode?.season},manifest:manifest,quality:quality,filter:filter,englishOnly:englishOnly,folder:Preferences.folder(folder,film)){seasonJobs=$0}
         }
-        .task(id:episode+"|"+String(retry)){
+        .task(id:[episode,String(retry),manifest,extra]){
             busy=true;issue="";results=[];quality="All"
             do{
                 if film.type=="series" && episode.isEmpty {
@@ -424,7 +459,9 @@ struct SourcePanel:View{
                     issue="No episodes listed."
                 }else{
                     let id=film.id+(episode.isEmpty ? "" : ":"+episode)
-                    results=try await Catalog.releases(manifest,film.type,id)
+                    let found=try await Catalog.releases(manifest,film.type,id)
+                    try Task.checkCancellation()
+                    results=found
                 }
             }catch{if Task.isCancelled{return};issue="Unable to load sources. "+error.localizedDescription}
             if !Task.isCancelled {busy=false}
@@ -464,7 +501,8 @@ struct SourcePanel:View{
     }
     var sources:some View {
         VStack(alignment:.leading,spacing:12){
-            Text(URL(string:manifest)?.host ?? "Sources").font(.headline)
+            let sources=Catalog.providers(manifest,extra)
+            Text(sources.count==1 ? (URL(string:sources[0])?.host ?? "Sources") : "\(sources.count) source providers").font(.headline)
             if !episodes.isEmpty {
                 let season=currentEpisode?.season ?? episodes[0].season
                 Picker("Season",selection:Binding(get:{season},set:{ value in
@@ -536,6 +574,7 @@ struct SourcePanel:View{
                                     Button{select(source,currentEpisode,false,[])} label:{PixelGlyph("arrow.down.circle",size:14)}
                                         .help("Download…").accessibilityLabel("Download")
                                 }
+                                if sources.count>1,let provider=source.provider {Text(provider).font(.caption).foregroundStyle(.secondary)}
                                 Text(source.title ?? "Torrent").font(.callout).lineLimit(5).foregroundStyle(.white.opacity(0.83))
                             }.padding(12).background(.white.opacity(0.07),in:PixelFrame())
                         }

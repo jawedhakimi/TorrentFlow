@@ -42,11 +42,20 @@ struct FlowSettings:View {
     @ViewState private var automatic=Releases.shared.updater?.updater.automaticallyChecksForUpdates ?? false
     @AppStorage(SubtitleSize.key) private var captionSize=SubtitleSize.standard
     @AppStorage("manifest2") private var manifest=Catalog.standard
+    @AppStorage("extraManifests") private var extra=""
+    @ViewState private var candidate=""
+    @AppStorage("searchWiki") private var wiki=true
+    @AppStorage("searchMaze") private var maze=true
+    @AppStorage("searchAddon") private var addon=""
+    @ViewState private var catalogURL=""
+    @ViewState private var checking=false
+    @ViewState private var result=""
     @ViewState private var managing=false
     @ViewState private var showVPN=false
     var body:some View {
         TabView{
             LayoutSettings().tabItem{Label("Layout",systemImage:"rectangle.grid.2x2")}
+            resources.tabItem{Label("Resources",systemImage:"globe")}
             playback.tabItem{Label("Playback",systemImage:"play.circle")}
             storageView.tabItem{Label("Transfers",systemImage:"externaldrive")}
             personal.tabItem{Label("Profiles",systemImage:"person.2")}
@@ -54,12 +63,66 @@ struct FlowSettings:View {
             updates.tabItem{Label("Updates",systemImage:"arrow.triangle.2.circlepath")}
         }.formStyle(.grouped).frame(width:680,height:565)
     }
+    var resources:some View {
+        Form {
+            Section("Movie and TV search"){
+                Text("Cinemeta searches by default. These switches show extra search buttons. Each service receives your query only when you click its button.")
+                Toggle("Wikidata · Movies and TV shows",isOn:$wiki)
+                Toggle("TVmaze · TV shows",isOn:$maze)
+                Link("TV data by TVmaze",destination:URL(string:"https://www.tvmaze.com/")!)
+            }
+            Section("Additional search catalog"){
+                Text("Use a trusted public Stremio manifest with title search and IMDb IDs. Only the first searchable catalog per type is used.").font(.caption)
+                if !addon.isEmpty {
+                    HStack{
+                        Text(addon).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Remove"){addon="";result=""}
+                    }
+                }
+                HStack{
+                    TextField("Catalog",text:$catalogURL,prompt:Text("https://…/manifest.json")).disabled(checking)
+                    let link=catalogURL.trimmingCharacters(in:.whitespacesAndNewlines)
+                    Button(checking ? "Checking…" : "Check and save"){
+                        checking=true;result=""
+                        Task {
+                            defer {checking=false}
+                            do {
+                                let entries=try await Catalog.searchEntries(link)
+                                guard !entries.isEmpty else{result="No movie or TV search catalog found.";return}
+                                addon=link;catalogURL=""
+                                result="Search enabled for "+Set(entries.map(\.type)).sorted().joined(separator:", ")+"."
+                            }catch{result="Couldn’t read this catalog. Check the URL and try again."}
+                        }
+                    }.disabled(checking || !Catalog.validManifest(link))
+                }
+                if !result.isEmpty {Text(result).font(.caption)}
+            }
+        }
+    }
     var playback:some View {
         Form {
             Section("Sources and privacy"){
-                TextField("HTTPS manifest",text:$manifest)
-                Button("Restore default source"){manifest=Catalog.standard}
-                Text("Use a trusted public provider without credentials. Cinemeta receives searches. Opening a title sends its ID to the provider. Peers see your IP address.").font(.caption)
+                TextField("Primary HTTPS manifest",text:$manifest)
+                if !Catalog.validManifest(manifest) {Text("Enter an HTTPS URL ending in /manifest.json without credentials.").foregroundStyle(.secondary)}
+                Button("Restore default primary source"){manifest=Catalog.standard}
+                let additional=extra.split(separator:"\n").map(String.init)
+                ForEach(additional,id:\.self){url in
+                    HStack{
+                        Text(url).lineLimit(1).truncationMode(.middle).help(url)
+                        Spacer()
+                        Button("Remove"){extra=additional.filter{$0 != url}.joined(separator:"\n")}
+                    }
+                }
+                let link=candidate.trimmingCharacters(in:.whitespacesAndNewlines)
+                HStack{
+                    TextField("Additional source",text:$candidate,prompt:Text("https://…/manifest.json"))
+                    Button("Add"){
+                        extra=(additional+[link]).joined(separator:"\n")
+                        candidate=""
+                    }.disabled(!Catalog.validManifest(link) || link==manifest || additional.contains(link))
+                }
+                Text("Use trusted public Stremio torrent add-ons without credentials. All configured sources receive title or episode IDs. Peers see your IP address. Cinemeta receives searches. Wikidata receives the title when you choose Search Wikidata.").font(.caption)
             }
             Section("Smart Pick"){
                 Picker("Preferred resolution",selection:$quality){ForEach(["Auto","720p","1080p","4K"],id:\.self){Text($0)}}
