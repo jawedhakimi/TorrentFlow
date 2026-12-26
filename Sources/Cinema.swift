@@ -91,10 +91,6 @@ struct Cinema:View {
                     .help("Advanced filters").popover(isPresented:$filtering){FilterPanel(filter:$filters)}
                 Button{settings=true} label:{PixelGlyph("gear")}.help("Sources and privacy")
             }.padding(.horizontal,22).padding(.vertical,14)
-            if order == .newest || order == .oldest || filters.years != DiscoveryFilter.allYears {
-                YearRangeSlider(years: $filters.years)
-                    .padding(.horizontal, 22).padding(.bottom, 12)
-            }
             if !languageIssue.isEmpty {Text(languageIssue).font(.caption)}
             if page=="Collections" {
                 HStack{
