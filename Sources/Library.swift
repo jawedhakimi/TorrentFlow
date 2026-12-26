@@ -90,6 +90,23 @@ final class Library:ObservableObject {
         ticker?.invalidate()
         if let termination {NotificationCenter.default.removeObserver(termination)}
     }
+    @Published private(set) var priorityID:String?
+    private var playingID=""
+    func prioritize(_ id:String?) {
+        priorityID=id
+        playingID=Playback.shared.jobID
+        for job in jobs where active.contains(job.id) {applyLimits(job)}
+    }
+    func effectiveDown(_ job:Transfer)->Int {
+        guard let priorityID,priorityID != job.id,stream?.id != job.id,Playback.shared.jobID != job.id else{return job.down}
+        return job.down>0 ? min(job.down,32):32
+    }
+    func applyLimits(_ job:Transfer) {
+        guard blocked.isEmpty else {controlTask(job.id,true,0,0,false);return}
+        var current=job
+        current.down=effectiveDown(job)
+        current.apply()
+    }
     private var ticks = 0
     private let index = storage.appending(path:"library.json")
     private var writable = false
@@ -134,7 +151,7 @@ final class Library:ObservableObject {
             return false
         }
         active.insert(job.id)
-        if blocked.isEmpty {job.apply()} else {controlTask(job.id,true,0,0,false)}
+        if blocked.isEmpty {applyLimits(job)} else {controlTask(job.id,true,0,0,false)}
         refresh(job)
         return true
     }
@@ -156,7 +173,7 @@ final class Library:ObservableObject {
     func update(_ job:Transfer){
         guard let i = jobs.firstIndex(where:{$0.id == job.id}) else {return}
         jobs[i] = job
-        if active.contains(job.id) { if blocked.isEmpty {job.apply()} } else { restore(job) }
+        if active.contains(job.id) { if blocked.isEmpty {applyLimits(job)} } else { restore(job) }
         save()
     }
     func remove(_ job:Transfer){
@@ -166,6 +183,7 @@ final class Library:ObservableObject {
         active.remove(job.id)
         snapshots[job.id] = nil
         jobs.removeAll{$0.id == job.id}
+        if priorityID==job.id {prioritize(nil)}
         save()
         try? FileManager.default.removeItem(at:job.resume)
     }
@@ -180,10 +198,16 @@ final class Library:ObservableObject {
             }
         }
     }
+    private var cachedFilms=Set<String>()
     func refresh(_ j:Transfer){
         var data=pollTask(j.id)
         if let name=j.displayName {data["name"]=name}
         let stats=Stats(data:data)
+        #if !SESSION_TEST
+        if stats.complete,stream?.id != j.id,let film=j.film,cachedFilms.insert(film.id).inserted {
+            Task {_ = await PosterStore.shared.poster(film)}
+        }
+        #endif
         if let prior=snapshots[j.id],!prior.files.isEmpty,!prior.complete,stats.complete,stream?.id != j.id,announced.insert(j.id).inserted {
             Preferences.notify(stats.name)
         }
@@ -239,7 +263,7 @@ final class Library:ObservableObject {
         stream=nil
         launched=false
         jobs.insert(job,at:0)
-        if blocked.isEmpty {job.apply()} else {controlTask(job.id,true,0,0,false)}
+        if blocked.isEmpty {applyLimits(job)} else {controlTask(job.id,true,0,0,false)}
         refresh(job)
         save(true)
         let dir=FileManager.default.temporaryDirectory.appending(path:"TorrentFlow-"+job.id)
@@ -297,8 +321,16 @@ final class Library:ObservableObject {
             if active.contains(j.id) { refresh(j) }
         }
         history = Array(history.suffix(59)) + [total("down")]
+        if let id=priorityID {
+            if !jobs.contains(where:{$0.id==id && !$0.paused && !$0.waiting}) || snapshots[id]?.complete==true || snapshots[id]?.error.isEmpty==false {
+                prioritize(nil)
+            } else if playingID != Playback.shared.jobID {prioritize(id)}
+        }
         ticks += 1
         if ticks % 30 == 0 { save(true) }
+        #if !SESSION_TEST
+        if ticks % 1800 == 1 {Task { @MainActor in await Shelf.shared.poll() }}
+        #endif
     }
     func total(_ key:String)->Int { snapshots.values.reduce(0){$0+$1.value(key)} }
 }

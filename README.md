@@ -1,4 +1,17 @@
-# TorrentFlow
+# Pixel
+
+## Pixel 2.3
+
+Pixel replaces TorrentFlow and retains its existing bundle identifier, application support folder and preference keys. Quit any other copy before opening Pixel. Both use the same local library.
+
+- Use the top-left heart on a series to favorite it. Watch Later includes favorites and titles saved with +. Your Shows on Discover includes previous series. The × hides a show from that row without clearing history. Use Settings → Layout to restore hidden shows, customize homepage rows, resize posters, switch to an icon sidebar and enable episode alerts. Notifications check release dates every 30 minutes while Pixel is open with the active profile and private viewing off.
+- Select a season, then an episode. Checkmarks indicate finished episodes. Resume opens a partial episode at its saved position. Next opens the show with the next released episode selected. Favorite actors using the star beside each cast member. Recommendations also use local genre preferences and viewing history.
+- Hover over grid posters for ratings, a summary, trailer and quick save. Downloaded uses saved metadata and caches poster images after the first successful load. Settings → Transfers → Manage storage reviews disk usage and lets you move completed videos to Trash. Removing a transfer from the regular list still keeps its files.
+- Under Settings → Playback configure sources, quality, tracks, subtitle size and styling. Global bandwidth and VPN controls are in Transfers. Catalog downloads now use ordinary torrent piece selection while temporary streaming retains ordered playback. Click the lightning bolt to prioritize a transfer. Other background downloads are capped at 32 KiB/s each or their lower existing limit. Playing video is exempt. Prioritization ends on pause, completion, removal, error, restart or manual cancellation.
+- Open More in the player for a floating mini player or [Watch Party](WATCH-PARTY.md). Remote synchronization requires a trusted relay. No public server is configured.
+- With an imported or online text track active, choose Subtitles → Auto-sync with SRT and select a correctly timed reference in the same language. At least four unique lines must match with 75% agreeing within 350 ms. Pixel applies a constant delay up to 30 seconds. Reset delay clears it.
+
+Run `python3 -B Tests/PartyCheck.py` for the local relay test. Set FLOW_DIRECT_KEYS=1 for shortcut handler checks in playback tests if macOS will not focus the test window.
 
 ## Pixel interface
 
@@ -14,9 +27,9 @@ The macOS interface uses monochrome pixel icons, bitmap section headings, high-c
 
 ## Installation
 
-Open build/TorrentFlow-2.2.3-arm64.dmg and drag TorrentFlow into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
+Open build/Pixel-2.3.0-arm64.dmg and drag Pixel into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
 
-To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/standalone/TorrentFlow.app. The separate build.sh script produces a development build only.
+To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/pixel-stage/Pixel.app. Keep the current DMG in the project’s build/ folder. The packaging script verifies the replacement before deleting old versioned Pixel and TorrentFlow arm64 installers and their checksums. The separate build.sh script produces a development build only.
 
 ## Version 2.2
 
@@ -24,7 +37,7 @@ Open Settings with Command and comma. The menu bar icon shows transfer rates and
 
 - **Playback** lets you choose a preferred resolution, audio and subtitle languages, and styling for imported and online text captions. Smart Pick can retry up to three alternate English sources after a stall. Health estimates use release listings. Temporary playback adjusts read-ahead between 2 and 32 MiB. In the last 90 seconds of an episode the player can prepare a local file or look up the next stream. A new remote transfer waits for Play Now or the countdown.
 - **Player** supports media keys, ten-second jumps by double-clicking either side, a sleep timer and skipping named opening or credits chapters. More opens a separate system player for Picture in Picture and AirPlay. Native playback and timeline thumbnails need AVFoundation-compatible media. Output routing also depends on the receiver and its ability to play the source. Close the system window to return to the built-in player. Edit key assignments in Shortcuts.
-- **Discovery** includes Trending by catalog popularity, Upcoming films, a US TV calendar, cast and director credits, related titles and For You suggestions based on local genres. Choose either Year sort to show the release range. Drag each handle or use the steppers for individual years. Both endpoints are included. All years clears the range. The filter icon also offers this slider, minimum rating, language and country. Filters use loaded metadata and omit unknown values. Load more manually when using advanced filters or For You. Language lookups send IMDb IDs to Wikidata, which also supplies upcoming film dates and credits. Calendar requests use TVmaze. Results depend on provider coverage.
+- **Discovery** includes Trending by catalog popularity, Upcoming films, a US TV calendar, cast and director credits, related titles and For You suggestions based on local genres. Open Advanced Filters to choose a release year range. Drag each handle or use the steppers for individual years. Both endpoints are included. All years clears the range. The same panel includes minimum rating, language and country. Filters use loaded metadata and omit unknown values. Filtered scrolling loads more pages automatically. After four extra pages without matches, choose Load more to keep searching. Language lookups send IMDb IDs to Wikidata, which also supplies upcoming film dates and credits. Calendar requests use TVmaze. Results depend on provider coverage.
 - **Profiles** separate watchlists, collections, favorites, viewing progress and history locally. Settings and saved downloads are shared. Private viewing suppresses new history and watched marks. Network requests and saved transfers remain visible. Optional Trakt import reads up to 50 history entries using a client ID and personal access token. It deduplicates titles, resolves IDs with Cinemeta and records watched marks locally. It never uploads changes. The app does not save credentials.
 - **Transfers** controls folder organization, completion alerts, battery and VPN pause rules, and a temporary playback limit. The limit stops playback when polling detects the threshold. Disk use can exceed it. Cleanup targets marked temporary stream directories older than 24 hours. VPN monitoring polls system service state and can miss brief disconnections.
 - **Updates** includes Sparkle 2.11.1. To activate it, configure an HTTPS SUFeedURL and the matching Base64 SUPublicEDKey in Sources/Info.plist and publish signed appcast entries. This local build leaves both unset.
@@ -33,11 +46,11 @@ Open Settings with Command and comma. The menu bar icon shows transfer rates and
 
 Discover shows the last 50 unfinished videos. Choose a card to resume, or use its × to forget the position. Playback also resumes when opening the same source and file from Downloads. Positions are saved locally every five seconds and on pause or close. Temporary playback records include the magnet needed to reconnect, so availability still depends on peers. The video cache is cleared as before.
 
-At the end of an episode, TorrentFlow checks for the next available episode in your library. For temporary catalog streams it can also look up an English-labeled source from your configured provider. A 10-second countdown lets you choose Play Now or Cancel (Esc). Closing the player cancels the countdown. Saved downloads only advance to library files. Episode matching uses catalog selections or names such as S01E02.
+At the end of an episode, Pixel checks for the next available episode in your library. For temporary catalog streams it can also look up an English-labeled source from your configured provider. A 10-second countdown lets you choose Play Now or Cancel (Esc). Closing the player cancels the countdown. Saved downloads only advance to library files. Episode matching uses catalog selections or names such as S01E02.
 
 ## Watch, seasons and trailers
 
-During video playback TorrentFlow prevents idle display sleep. The pointer hides over the active player with the controls after three seconds of inactivity. Move the mouse to bring both back. Pausing or stopping restores normal sleep behavior.
+During video playback Pixel prevents idle display sleep. The pointer hides over the active player with the controls after three seconds of inactivity. Move the mouse to bring both back. Pausing or stopping restores normal sleep behavior.
 
 Go to file selects the completed download in Finder. For a season pack the transfer button reveals its primary video. Use the player's More menu for the current episode or the Files list for individual episodes.
 
@@ -49,21 +62,21 @@ Trailer opens an in-app window with a 1280 × 720 video area and no fullscreen b
 
 ## VPN
 
-Use VPN in the sidebar to inspect and request changes to existing macOS VPN services. Use Refresh to check connection status. Some providers require their own app. This is system-wide and does not guarantee that peer traffic uses the VPN. There is no bundled service or kill switch. For Tailscale, configure an exit node if you want to route internet traffic through it.
+Use Settings → Transfers → Manage VPN to inspect and request changes to existing macOS VPN services. Use Refresh to check connection status. Some providers require their own app. This is system-wide and does not guarantee that peer traffic uses the VPN. There is no bundled service or kill switch. For Tailscale, configure an exit node if you want to route internet traffic through it.
 
 ## Smart Pick
 
 Open a title or select an episode to see the recommended English source. Watch and Download use this selection. The full source list remains available for manual selection. Changing the quality or release filter updates the recommendation.
 
-TorrentFlow balances resolution against advertised seeders and file size. Counts above 100 carry no extra weight. Missing counts and sizes lower confidence. Zero-seeder releases, likely camera recordings, upscales and ambiguous subtitle-only labels are excluded from Smart Pick. Source labels cannot guarantee English audio or current availability. English season downloads and streamed next episodes use the same ranking. Choosing All languages allows other languages for season downloads.
+Pixel balances resolution against advertised seeders and file size. Counts above 100 carry no extra weight. Missing counts and sizes lower confidence. Zero-seeder releases, likely camera recordings, upscales and ambiguous subtitle-only labels are excluded from Smart Pick. Source labels cannot guarantee English audio or current availability. English season downloads and streamed next episodes use the same ranking. Choosing All languages allows other languages for season downloads.
 
 ## Discover
 
 Use Sort by beside Genre to order loaded titles by release year or IMDb rating in either direction. Each additional page joins the current order. TV shows use the first year of their run. Missing values appear last. Default order restores the catalog or watchlist order. The selection is saved across launches.
 
-Discover combines movies and TV shows from Cinemeta. Choose a genre in Discover, Movies, TV Shows or Watchlist. Scrolling to the last poster loads the next catalog page while more results are available. Toolbar search uses Cinemeta’s separate, limited results without a genre filter. Open a poster for its synopsis, credits, trailer and Torrentio sources. Back or Escape returns to the same grid. Pick an episode for series, filter by quality or release text, and choose Download. Review the destination and file scope before adding. A release without a file index downloads the whole torrent. A torrent already in the queue cannot be added twice, including another episode from the same pack. Remove the first transfer when finished before adding another episode.
+Discover combines movies and TV shows from Cinemeta. Choose a genre in Discover, Movies, TV Shows or Watchlist. Scrolling to the last poster loads the next catalog page while more results are available. Toolbar search uses Cinemeta without a genre filter. Exact titles appear first even when sorting by year or IMDb rating. Use Clear filters if advanced filters hide a result. In Settings → Resources, choose which additional search buttons appear. Search Wikidata finds movies and TV shows. Search TVmaze finds TV shows in Discover and TV Shows using [TVmaze](https://www.tvmaze.com/) data. To use another catalog, check and save its public Stremio HTTPS manifest, then choose Search catalog. Each extra search sends your query to the selected service and adds new titles with IMDb IDs. Catalog settings are separate from playback providers. Open a poster for its synopsis, credits, trailer and available sources. Back or Escape returns to the same grid. Pick an episode for series, filter by quality or release text, and choose Download. Review the destination and file scope before adding. A release without a file index downloads the whole torrent. A torrent already in the queue cannot be added twice, including another episode from the same pack. Remove the first transfer when finished before adding another episode.
 
-The + control on the spotlight and the watchlist button in details save metadata locally. Sources and privacy accepts a public HTTPS Stremio manifest with BitTorrent info hashes. Searches and title IDs are sent to external services. Do not enter credentials. Streaming-only or debrid URLs are excluded. Peer and size information is provider-reported. Playback depends on available data and codec support.
+The + control on the spotlight and the watchlist button in details save metadata locally. In Settings → Playback → Sources and privacy, paste an additional public HTTPS Stremio manifest ending in /manifest.json and click Add. Use trusted providers that return BitTorrent info hashes. Each provider receives the requested title or episode ID. Pixel merges duplicate hashes with the same file index. Adding a source changes playback choices, while Search Wikidata expands title search. Do not enter credentials. Streaming-only or debrid URLs are excluded. Peer and size information is provider-reported. Playback depends on available data and codec support.
 
 ## Player controls
 
@@ -93,7 +106,7 @@ English is selected initially for individual and season releases. The filter use
 
 ## Downloads and playback
 
-New active transfers open Downloads. Select a row to inspect files, use Watch now on the row for the largest video, or pick a specific file in the inspector. Use All transfers for completed or paused jobs. The player requests verified ranges on a random loopback URL and prioritizes missing pieces. Keep TorrentFlow open. Playback can buffer when peers are slow. The built-in player uses VideoLAN VLCKit 3.7.3, bundled with TorrentFlow. Use the speech bubble for subtitles and the waveform for audio. Starting a new stream replaces the previous one.
+New active transfers open Downloads. Select a row to inspect files, use Watch now on the row for the largest video, or pick a specific file in the inspector. Use All transfers for completed or paused jobs. The player requests verified ranges on a random loopback URL and prioritizes missing pieces. Keep Pixel open. Playback can buffer when peers are slow. The built-in player uses VideoLAN VLCKit 3.7.3, bundled with Pixel. Use the speech bubble for subtitles and the waveform for audio. Starting a new stream replaces the previous one.
 
 Cinemeta supplies IMDb ratings when available. Select Match IMDb title on older transfers to link a movie or series manually. The text you submit is sent to Cinemeta.
 
@@ -103,7 +116,7 @@ Run `bash stream-test.sh` with FFmpeg and the integration test dependencies to g
 
  Use ⌘O to choose a torrent or ⌘N to paste a magnet link. Select a destination before adding. Transfers seed until paused or removed. Removal keeps files on disk. Use a dedicated download directory and only share files you have permission to distribute.
 
-Select a transfer to inspect connected peers, reveal files, or change limits and scheduling. Tags live in TorrentFlow. The schedule specifies a one-time start while the app runs, with overdue jobs starting on relaunch. State is stored under ~/Library/Application Support/TorrentFlow. Zero speed limits mean unlimited. Pause and resume from each download row. Delete removes a transfer after confirmation and preserves its files. ClamAV scans are optional, manual, and require clamscan in /usr/local/bin, /opt/local/bin, or /opt/homebrew/bin with current definitions.
+Select a transfer to inspect connected peers, reveal files, or change limits and scheduling. Tags live in Pixel. The schedule specifies a one-time start while the app runs, with overdue jobs starting on relaunch. State is stored under ~/Library/Application Support/Pixel. Zero speed limits mean unlimited. Pause and resume from each download row. Delete removes a transfer after confirmation and preserves its files. ClamAV scans are optional, manual, and require clamscan in /usr/local/bin, /opt/local/bin, or /opt/homebrew/bin with current definitions.
 
 ## Build on Apple silicon
 
@@ -125,4 +138,4 @@ Run bash test.sh with Homebrew Python 3.15 and the libtorrent Python binding. Th
 
 ## App icon
 
-Run `bash Scripts/make-icon.sh` after changing `Artwork/TorrentFlow.png`. Commit the regenerated `Sources/TorrentFlow.icns` alongside the artwork. Both Xcode and the shell builds bundle this icon.
+Run `bash Scripts/make-icon.sh` after editing `Scripts/PixelIcon.swift`. The script also writes `Artwork/Pixel.png`. Commit the regenerated `Sources/Pixel.icns` alongside the artwork. Both Xcode and the shell builds bundle this icon.

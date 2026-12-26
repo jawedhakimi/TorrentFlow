@@ -1,17 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-stage=build/standalone
-app="$stage/TorrentFlow.app"
+stage=build/pixel-stage
+app="$stage/Pixel.app"
 c="$app/Contents"
 fw="$c/Frameworks"
-bin="$c/MacOS/TorrentFlow"
+bin="$c/MacOS/Pixel"
 licenses="$c/Resources/Licenses"
 mkdir -p "$fw" "$licenses" "$c/MacOS"
 bash Scripts/prepare-player.sh
 bash Scripts/compile.sh
 cp Sources/Info.plist "$c/"
-cp Sources/TorrentFlow.icns "$c/Resources/"
+cp Sources/Pixel.icns "$c/Resources/"
 plutil -replace LSMinimumSystemVersion -string 27.0 "$c/Info.plist"
 bash Scripts/prepare-updater.sh
 swiftc -F build/vendor -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -framework VLCKit -module-cache-path build/cache -target arm64-apple-macos27.0 -import-objc-header Sources/Bridge.h Sources/*.swift build/Engine.o -lc++ $(pkg-config --libs libtorrent-rasterbar) -o "$bin"

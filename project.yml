@@ -1,6 +1,6 @@
-name: TorrentFlow
+name: Pixel
 targets:
-  TorrentFlow:
+  Pixel:
     type: application
     platform: macOS
     deploymentTarget: "15.0"

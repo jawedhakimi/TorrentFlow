@@ -40,17 +40,90 @@ struct FlowSettings:View {
     @ViewState private var notice=""
     @ViewState private var clear=false
     @ViewState private var automatic=Releases.shared.updater?.updater.automaticallyChecksForUpdates ?? false
+    @AppStorage(SubtitleSize.key) private var captionSize=SubtitleSize.standard
+    @AppStorage("manifest2") private var manifest=Catalog.standard
+    @AppStorage("extraManifests") private var extra=""
+    @ViewState private var candidate=""
+    @AppStorage("searchWiki") private var wiki=true
+    @AppStorage("searchMaze") private var maze=true
+    @AppStorage("searchAddon") private var addon=""
+    @ViewState private var catalogURL=""
+    @ViewState private var checking=false
+    @ViewState private var result=""
+    @ViewState private var managing=false
+    @ViewState private var showVPN=false
     var body:some View {
         TabView{
+            LayoutSettings().tabItem{Label("Layout",systemImage:"rectangle.grid.2x2")}
+            resources.tabItem{Label("Resources",systemImage:"globe")}
             playback.tabItem{Label("Playback",systemImage:"play.circle")}
             storageView.tabItem{Label("Transfers",systemImage:"externaldrive")}
             personal.tabItem{Label("Profiles",systemImage:"person.2")}
             bindings.tabItem{Label("Shortcuts",systemImage:"keyboard")}
             updates.tabItem{Label("Updates",systemImage:"arrow.triangle.2.circlepath")}
-        }.formStyle(.grouped).frame(width:590,height:520)
+        }.formStyle(.grouped).frame(width:680,height:565)
+    }
+    var resources:some View {
+        Form {
+            Section("Movie and TV search"){
+                Text("Cinemeta searches by default. These switches show extra search buttons. Each service receives your query only when you click its button.")
+                Toggle("Wikidata · Movies and TV shows",isOn:$wiki)
+                Toggle("TVmaze · TV shows",isOn:$maze)
+                Link("TV data by TVmaze",destination:URL(string:"https://www.tvmaze.com/")!)
+            }
+            Section("Additional search catalog"){
+                Text("Use a trusted public Stremio manifest with title search and IMDb IDs. Only the first searchable catalog per type is used.").font(.caption)
+                if !addon.isEmpty {
+                    HStack{
+                        Text(addon).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Remove"){addon="";result=""}
+                    }
+                }
+                HStack{
+                    TextField("Catalog",text:$catalogURL,prompt:Text("https://…/manifest.json")).disabled(checking)
+                    let link=catalogURL.trimmingCharacters(in:.whitespacesAndNewlines)
+                    Button(checking ? "Checking…" : "Check and save"){
+                        checking=true;result=""
+                        Task {
+                            defer {checking=false}
+                            do {
+                                let entries=try await Catalog.searchEntries(link)
+                                guard !entries.isEmpty else{result="No movie or TV search catalog found.";return}
+                                addon=link;catalogURL=""
+                                result="Search enabled for "+Set(entries.map(\.type)).sorted().joined(separator:", ")+"."
+                            }catch{result="Couldn’t read this catalog. Check the URL and try again."}
+                        }
+                    }.disabled(checking || !Catalog.validManifest(link))
+                }
+                if !result.isEmpty {Text(result).font(.caption)}
+            }
+        }
     }
     var playback:some View {
         Form {
+            Section("Sources and privacy"){
+                TextField("Primary HTTPS manifest",text:$manifest)
+                if !Catalog.validManifest(manifest) {Text("Enter an HTTPS URL ending in /manifest.json without credentials.").foregroundStyle(.secondary)}
+                Button("Restore default primary source"){manifest=Catalog.standard}
+                let additional=extra.split(separator:"\n").map(String.init)
+                ForEach(additional,id:\.self){url in
+                    HStack{
+                        Text(url).lineLimit(1).truncationMode(.middle).help(url)
+                        Spacer()
+                        Button("Remove"){extra=additional.filter{$0 != url}.joined(separator:"\n")}
+                    }
+                }
+                let link=candidate.trimmingCharacters(in:.whitespacesAndNewlines)
+                HStack{
+                    TextField("Additional source",text:$candidate,prompt:Text("https://…/manifest.json"))
+                    Button("Add"){
+                        extra=(additional+[link]).joined(separator:"\n")
+                        candidate=""
+                    }.disabled(!Catalog.validManifest(link) || link==manifest || additional.contains(link))
+                }
+                Text("Use trusted public Stremio torrent add-ons without credentials. All configured sources receive title or episode IDs. Peers see your IP address. Cinemeta receives searches. Wikidata receives the title when you choose Search Wikidata.").font(.caption)
+            }
             Section("Smart Pick"){
                 Picker("Preferred resolution",selection:$quality){ForEach(["Auto","720p","1080p","4K"],id:\.self){Text($0)}}
                 Toggle("Try another English source if streaming stalls",isOn:$fallback)
@@ -61,6 +134,9 @@ struct FlowSettings:View {
                 Picker("Audio",selection:$audio){ForEach(Preferences.languages+["Source default"],id:\.self){Text($0)}}
                 Picker("Subtitles",selection:$subtitles){ForEach(Preferences.languages+["Off","Source default"],id:\.self){Text($0)}}
                 Text("Applies to the next video when a matching embedded track exists.").font(.caption)
+            }
+            Section("Subtitle size"){
+                Stepper("Default size · "+String(captionSize)+"%",value:$captionSize,in:50...200,step:5)
             }
             Section("Online and imported captions"){
                 Picker("Font",selection:$font){ForEach(CaptionStyle.fonts,id:\.self){Text($0)}}
@@ -73,6 +149,17 @@ struct FlowSettings:View {
     }
     var storageView:some View {
         Form{
+            Section("Global bandwidth"){
+                TextField("Download · KiB/s",value:$lib.down,format:.number)
+                TextField("Upload · KiB/s",value:$lib.up,format:.number)
+                Text("Zero means unlimited. Catalog downloads use normal piece selection. Streams prioritize video playback.").font(.caption)
+                Button("Remove global download limit"){lib.down=0;lib.limits()}
+                if let id=lib.priorityID {
+                    Text("Priority · "+(lib.snapshots[id]?.name ?? "Download"))
+                    Button("Restore normal bandwidth sharing"){lib.prioritize(nil)}
+                }
+                Button("Manage VPN…"){showVPN=true}.sheet(isPresented:$showVPN){VPNPanel()}
+            }.onChange(of:lib.down){_,_ in lib.limits()}.onChange(of:lib.up){_,_ in lib.limits()}
             Section("Downloads"){
                 LabeledContent("Destination"){Button(URL(filePath:destination).lastPathComponent){if let path=choose(true){destination=path}}}
                 Toggle("Organize new titles by Movies or TV Shows and name",isOn:$organize)
@@ -91,6 +178,7 @@ struct FlowSettings:View {
                 if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white)}
             }
             Section("Storage"){
+                Button("Manage storage…"){managing=true}.sheet(isPresented:$managing){StorageManager(lib:lib)}
                 LabeledContent("Saved transfer data",value:bytes(lib.jobs.reduce(0){$0+(lib.snapshots[$1.id]?.value("done") ?? 0)}))
                 LabeledContent("Active stream",value:bytes(lib.stream.flatMap{lib.snapshots[$0.id]?.value("done")} ?? 0))
                 Picker("Stop temporary playback at",selection:$limit){
@@ -109,6 +197,7 @@ struct FlowSettings:View {
         profile=next
         Shelf.shared.reload()
         ViewingHistory.shared.reload()
+        Task {await Shelf.shared.poll()}
     }
     var personal:some View {
         Form {
@@ -127,7 +216,7 @@ struct FlowSettings:View {
                 .confirmationDialog("Clear this profile’s history and watched marks?",isPresented:$clear){
                     Button("Clear history",role:.destructive){
                         ViewingHistory.shared.clear()
-                        Shelf.shared.data.watched=[];Shelf.shared.data.episodes=[];Shelf.shared.data.recent=[]
+                        Shelf.shared.data.watched=[];Shelf.shared.data.episodes=[];Shelf.shared.data.recent=[];Shelf.shared.data.lastEpisode=nil;Shelf.shared.data.dismissed=nil
                     }
                 }
             }
@@ -151,7 +240,7 @@ struct FlowSettings:View {
     }
     var updates:some View {
         Form{
-            Section("TorrentFlow "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")){
+            Section("Pixel "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")){
                 if let updater=Releases.shared.updater {
                     Toggle("Automatically check for updates",isOn:$automatic).onChange(of:automatic){_,value in updater.updater.automaticallyChecksForUpdates=value}
                     Button("Check for updates"){updater.checkForUpdates(nil)}

@@ -6,7 +6,7 @@ struct TransferMini:View {
     var body:some View {
         VStack(alignment:.leading,spacing:14){
             HStack{
-                PixelHeading("TorrentFlow",unit:1.5)
+                PixelHeading("Pixel",unit:1.5)
                 Spacer()
                 Button("Open"){openWindow(id:"main");NSApp.activate(ignoringOtherApps:true)}
             }
@@ -40,26 +40,28 @@ struct TransferMini:View {
 struct DownloadedLibrary:View {
     @ObservedObject var lib:Library
     let query:String
+    @AppStorage("posterWidth") private var width=146.0
     var body:some View {
         let jobs=lib.jobs.filter{job in
             guard let s=lib.snapshots[job.id],s.complete,s.primary != nil else{return false}
             return query.isEmpty || s.name.localizedCaseInsensitiveContains(query)
         }
         ScrollView{
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:160))],spacing:22){
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:width))],spacing:22){
                 ForEach(jobs){job in
                     if let s=lib.snapshots[job.id],let path=s.primary {
                         VStack(alignment:.leading){
                             Button{play(job,s,path)}label:{
                                 ZStack{
-                                    AsyncImage(url:job.film?.poster.flatMap(URL.init(string:))){img in
-                                        img.resizable().scaledToFill()
-                                    }placeholder:{Color.white.opacity(0.25)}
-                                    .frame(width:158,height:230).clipped()
+                                    OfflinePoster(film:job.film).frame(width:width,height:width*1.48).clipped()
                                     Image(systemName:"play.circle.fill").font(.largeTitle).shadow(radius:6)
                                 }.clipShape(PixelFrame())
                             }.buttonStyle(.plain)
-                            Text(s.name).lineLimit(1)
+                            Text(s.name).lineLimit(1).help(s.name)
+                            if let film=job.film {
+                                Text(film.summary).font(.caption).lineLimit(2)
+                                Text(film.description ?? "").font(.caption).lineLimit(3).help(film.description ?? "")
+                            }
                             HStack{
                                 Button("Go to file"){s.revealDownload(job)}
                                 Menu("Files"){
@@ -67,8 +69,8 @@ struct DownloadedLibrary:View {
                                         Button(URL(filePath:file).lastPathComponent){play(job,s,file)}
                                     }
                                 }
-                            }.controlSize(.small)
-                        }.frame(width:158)
+                            }.controlSize(.mini)
+                        }.frame(width:width)
                     }
                 }
             }.padding()
@@ -186,9 +188,39 @@ enum DiscoveryAPI {
         var parts=URLComponents(string:"https://query.wikidata.org/sparql")!
         parts.queryItems=[URLQueryItem(name:"format",value:"json"),URLQueryItem(name:"query",value:text)]
         var request=URLRequest(url:parts.url!,timeoutInterval:18)
-        request.setValue("TorrentFlow/2.2 (https://github.com/jawedhakimi/TorrentFlow)",forHTTPHeaderField:"User-Agent")
+        request.setValue("Pixel/2.3 (https://github.com/jawedhakimi/TorrentFlow)",forHTTPHeaderField:"User-Agent")
         let (data,_)=try await URLSession.shared.data(for:request)
         return try JSONDecoder().decode(DataSet.self,from:data).results.bindings
+    }
+    static func searchTitles(_ term:String) async throws ->[Film] {
+        struct Entity:Decodable {let id:String;let label:String?}
+        struct Results:Decodable {let search:[Entity]}
+        var parts=URLComponents(string:"https://www.wikidata.org/w/api.php")!
+        parts.queryItems=["action":"wbsearchentities","language":"en","format":"json","limit":"20",
+                          "search":term.replacingOccurrences(of:"’",with:"'")].map{URLQueryItem(name:$0.key,value:$0.value)}
+        var request=URLRequest(url:parts.url!,timeoutInterval:12)
+        request.setValue("Pixel/2.3 (https://github.com/jawedhakimi/TorrentFlow)",forHTTPHeaderField:"User-Agent")
+        let (data,_)=try await URLSession.shared.data(for:request)
+        let entities=try JSONDecoder().decode(Results.self,from:data).search.filter{
+            $0.id.range(of:"^Q[0-9]+$",options:.regularExpression) != nil
+        }
+        guard !entities.isEmpty else{return []}
+        let ids=entities.map{"wd:"+$0.id}.joined(separator:" ")
+        let rows=try await query("""
+        SELECT ?item ?kind ?id ?date WHERE {
+          VALUES ?item { \(ids) }
+          VALUES ?kind { wd:Q11424 wd:Q5398426 wd:Q506240 wd:Q24869 }
+          ?item wdt:P31 ?kind; wdt:P345 ?id.
+          OPTIONAL { ?item wdt:P577 ?date }
+        } ORDER BY ?date
+        """)
+        return entities.compactMap{entity in
+            guard let name=entity.label,let row=rows.first(where:{$0["item"]?.value.hasSuffix("/"+entity.id)==true}),
+                  let id=row["id"]?.value,id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil else{return nil}
+            let series=["Q5398426","Q506240"].contains(row["kind"]?.value.components(separatedBy:"/").last ?? "")
+            return Film(id:id,name:name,type:series ? "series":"movie",poster:"https://images.metahub.space/poster/medium/"+id+"/img",
+                        background:nil,description:nil,releaseInfo:row["date"].map{String($0.value.prefix(4))},imdbRating:nil,genres:nil)
+        }
     }
     static func languages(_ films:[Film]) async throws ->[String:[String]]{
         let ids=films.filter{$0.imdbURL != nil}.map{"\"\($0.id)\""}.joined(separator:" ")

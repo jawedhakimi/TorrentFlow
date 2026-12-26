@@ -54,6 +54,7 @@ final class MoviePlayer: NSViewController {
     private var preloading:Task<Void,Never>?
     private var didRemember=false
     private var previousSecond = -1
+    private var originalFrame:NSRect?
     private let controls=Controls()
     private var cues=[Cue]()
     private var captionTimer:Timer?
@@ -91,7 +92,7 @@ final class MoviePlayer: NSViewController {
 
     private func keepDisplayAwake(_ active:Bool){
         if active && displayActivity == nil {
-            displayActivity=ProcessInfo.processInfo.beginActivity(options:.idleDisplaySleepDisabled,reason:"Playing video in TorrentFlow")
+            displayActivity=ProcessInfo.processInfo.beginActivity(options:.idleDisplaySleepDisabled,reason:"Playing video in Pixel")
         } else if !active,let activity=displayActivity {
             ProcessInfo.processInfo.endActivity(activity)
             displayActivity=nil
@@ -158,7 +159,7 @@ final class MoviePlayer: NSViewController {
         }
     }
 
-    private func handleShortcut(_ event:NSEvent)->Bool {
+    func handleShortcut(_ event:NSEvent)->Bool {
         guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else{return false}
         switch event.keyCode {
         case 123:back()
@@ -316,6 +317,7 @@ final class MoviePlayer: NSViewController {
     }
 
     func stop() {
+        controls.party.leave()
         keys.stop()
         native.window?.close()
         preloading?.cancel()
@@ -340,6 +342,7 @@ final class MoviePlayer: NSViewController {
         guard timer != nil else{return}
         keepDisplayAwake(controls.playing && !controls.retry && engine.videoSize.width>0)
         updateCursor()
+        if controls.mini && controls.panel != nil {miniPlayer()}
         if controls.panel == .audio || controls.panel == .subtitles {
             readTracks(audio:controls.panel == .audio)
         }
@@ -380,6 +383,7 @@ final class MoviePlayer: NSViewController {
     var isFullScreen:Bool {controls.fullScreen}
     var videoFrame:NSRect {video.frame}
     func fullScreen(){
+        if controls.mini {miniPlayer()}
         controls.panel=nil
         view.window?.toggleFullScreen(nil)
     }
@@ -455,6 +459,9 @@ fileprivate struct Track: Identifiable,Equatable {
 fileprivate final class Controls: ObservableObject {
     weak var owner:MoviePlayer?
     @Published var panel:PlayerPanel?
+    @Published var mini=false
+    @Published var showParty=false
+    let party=Party()
     @Published var hidden=false
     @Published var fullScreen=false
     @Published var fill=false
@@ -704,6 +711,8 @@ fileprivate struct PlayerOverlay:View {
                         Button("Reset to 75%"){model.owner?.setSubtitleSize(SubtitleSize.standard)}
                             .buttonStyle(.plain).foregroundStyle(highlightInk)
                         delayControl(false)
+                        Button("Auto-sync with SRT…"){model.owner?.alignText()}.disabled(model.textName.isEmpty)
+                        Button("Reset delay"){model.owner?.delay(audio:false,step: -model.subDelay)}
                         adjustment("Vertical position","\(model.lift)%"){model.lift=min(80,max(0,model.lift+$0*5))}
                             .disabled(model.textName.isEmpty)
                         Text(model.textName.isEmpty ? "Bitmap or styled subtitles may use fixed sizes. Position applies to imported and online text.":"Text subtitles active").font(.caption).foregroundStyle(.secondary)
@@ -749,6 +758,12 @@ fileprivate struct PlayerOverlay:View {
         case .more:
             ScrollView {
             VStack(alignment:.leading,spacing:9){
+            more("rectangle.inset.bottomright.filled","Floating mini player"){model.owner?.miniPlayer()}.disabled(model.fullScreen)
+            more("person.2","Watch Party…"){
+                model.party.owner=model.owner
+                model.panel=nil
+                model.showParty=true
+            }
             more("pip","Picture in Picture & AirPlay"){model.owner?.openNative()}
             Menu(model.sleepUntil.map{"Sleep at "+$0.formatted(date:.omitted,time:.shortened)} ?? "Sleep timer"){
                 ForEach([15,30,45,60,90],id:\.self){minutes in
@@ -803,7 +818,7 @@ fileprivate struct PlayerOverlay:View {
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
                 }.allowsHitTesting(false)
             }
-            if let end=model.chapterEnd {
+            if let end=model.chapterEnd,!model.mini {
                 Button("Skip "+model.chapterName){model.owner?.seek(Double(end)/Double(max(1,model.duration)))}
                     .controlSize(.large).padding(.bottom,120).padding(.trailing,24).zIndex(2)
             }
@@ -839,14 +854,23 @@ fileprivate struct PlayerOverlay:View {
                     }.padding(.horizontal,12).padding(.vertical,7).background(.black.opacity(0.68),in:PixelFrame())
                 }
                 timeline.fixedSize(horizontal:false,vertical:true)
-                buttons.fixedSize(horizontal:false,vertical:true)
+                if model.mini {
+                    HStack {
+                        icon(model.playing ? "pause.fill":"play.fill","Play / pause"){model.owner?.toggle()}
+                        icon("gobackward.10","Back 10 seconds"){model.owner?.back()}
+                        icon("goforward.10","Forward 10 seconds"){model.owner?.forward()}
+                        Spacer()
+                        Button("Restore"){model.owner?.miniPlayer()}
+                    }
+                } else {buttons.fixedSize(horizontal:false,vertical:true)}
             }.padding(.horizontal,24).padding(.vertical,16)
             }.opacity(model.hidden ? 0:1).allowsHitTesting(!model.hidden).animation(.easeInOut(duration:0.18),value:model.hidden)
         }.pixelTheme().foregroundStyle(.white)
+            .sheet(isPresented:$model.showParty){PartyPanel(party:model.party).pixelTheme()}
     }
 }
 
-fileprivate struct Cue {
+struct Cue {
     let start:Int,end:Int,text:String
     static func parse(_ data:Data)throws->[Cue] {
         guard data.count<=5_000_000,let raw=String(data:data,encoding:.utf8) else{throw CocoaError(.fileReadCorruptFile)}
@@ -940,6 +964,7 @@ extension MoviePlayer {
     }
     fileprivate func loadText(_ data:Data,name:String) throws {
         cues=try Cue.parse(data)
+        delay(audio:false,step: -controls.subDelay)
         choseSub=true
         controls.textName=name
         engine.currentVideoSubTitleIndex = -1
@@ -1115,6 +1140,9 @@ extension MoviePlayer {
         currentPoint=point
         if Preferences.privateMode {return}
         resumeSeconds=history.items.first{$0.id==point.id}?.seconds ?? 0
+        if resumeSeconds==0,let film=point.film,film.type=="series",let ep=point.episode {
+            resumeSeconds=history.items.first{$0.film?.id==film.id && $0.episode==ep}?.seconds ?? 0
+        }
     }
 
     private func savePosition(force:Bool=false){
@@ -1141,6 +1169,7 @@ extension MoviePlayer {
         if engine.state == .error {lastPlayed=0;return}
         let ended=engine.state == .ended || (engine.state == .stopped && lastPlayed>0 && controls.stats.error.isEmpty)
         if ended {
+            controls.party.leave()
             preloading?.cancel()
             if let film=point.film {Shelf.shared.viewed(film,episode:point.episode)}
             finished=true
@@ -1255,6 +1284,7 @@ extension MoviePlayer {
         let c=controls
         if let end=c.sleepUntil,end<=Date(){
             c.sleepUntil=nil
+            c.party.leave()
             cancelNext()
             native.player?.pause()
             if engine.isPlaying {engine.pause()}
@@ -1276,7 +1306,7 @@ extension MoviePlayer {
                 }
             }
         }
-        let title=currentPoint?.title ?? "TorrentFlow"
+        let title=currentPoint?.title ?? "Pixel"
         keys.publish(title,c.elapsed,c.duration,c.playing ? c.speed:0)
         guard !finished,c.playing,c.elapsed != previousSecond else{return}
         previousSecond=c.elapsed
@@ -1310,5 +1340,84 @@ extension MoviePlayer {
                 }
             }
         }
+    }
+}
+
+extension MoviePlayer {
+    var partySnapshot:PartyState? {
+        guard controls.duration>0,started,!finished else{return nil}
+        return PartyState(seconds:max(0,Double(engine.time.intValue)/1000),duration:controls.duration,playing:engine.isPlaying,rate:controls.speed)
+    }
+    func applyParty(_ state:PartyState)->String {
+        guard let local=partySnapshot else{return "Waiting for video…"}
+        guard let target=state.target(localDuration:local.duration) else{return "Different duration or stale host"}
+        if abs(local.rate-state.rate)>0.01 {setRate(state.rate)}
+        if abs(target-local.seconds)>(state.playing ? 1.4:0.5) {
+            guard engine.isSeekable else{return "Waiting for seekable video"}
+            seek(min(1,target/Double(local.duration)))
+        }
+        if state.playing && engine.state == .paused {engine.play()}
+        if !state.playing && engine.isPlaying {engine.pause()}
+        return "Following host"
+    }
+    func miniPlayer() {
+        guard let window=view.window,!window.styleMask.contains(.fullScreen) else{return}
+        controls.panel=nil
+        controls.reveal()
+        if let frame=originalFrame {
+            window.level = .normal
+            window.contentMinSize=NSSize(width:650,height:360)
+            window.setFrame(frame,display:true)
+            controls.mini=false
+            originalFrame=nil
+        } else {
+            originalFrame=window.frame
+            controls.mini=true
+            window.level = .floating
+            window.contentMinSize=NSSize(width:340,height:200)
+            window.setContentSize(NSSize(width:440,height:248))
+            if let screen=window.screen {
+                let edge=screen.visibleFrame
+                window.setFrameOrigin(NSPoint(x:edge.maxX-window.frame.width-18,y:edge.minY+18))
+            }
+        }
+    }
+    fileprivate func alignText() {
+        guard let window=view.window,!cues.isEmpty else{return}
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.init(filenameExtension:"srt") ?? .plainText]
+        panel.message="Choose a correctly timed SRT with matching dialogue."
+        panel.beginSheetModal(for:window){[weak self] result in
+            guard let self,result == .OK,let url=panel.url else{return}
+            guard let data=try? Data(contentsOf:url),let reference=try? Cue.parse(data),
+                  let offset=Cue.offset(self.cues,reference) else {
+                self.controls.notice="No consistent match. Timing unchanged."
+                return
+            }
+            self.delay(audio:false,step:offset-self.controls.subDelay)
+            self.controls.notice="Aligned to reference · "+String(format:"%+.1f s",Double(offset)/10)
+        }
+    }
+}
+extension Cue {
+    static func offset(_ source:[Cue],_ reference:[Cue])->Int? {
+        func unique(_ rows:[Cue])->[String:Int] {
+            var result=[String:Int]()
+            for cue in rows {
+                let line=cue.text.lowercased().filter{$0.isLetter || $0.isNumber}
+                if line.count>=8 {result[line] = result[line]==nil ? cue.start : -1}
+            }
+            return result
+        }
+        let targets=unique(reference)
+        var offsets=[Int]()
+        for (line,start) in unique(source) where start>=0 {
+            if let target=targets[line],target>=0 {offsets.append(target-start)}
+        }
+        guard offsets.count>=4 else{return nil}
+        offsets.sort()
+        let median=offsets[offsets.count/2]
+        guard abs(median)<=30000,offsets.filter({abs($0-median)<=350}).count*4>=offsets.count*3 else{return nil}
+        return Int((Double(median)/100).rounded())
     }
 }
