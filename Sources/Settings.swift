@@ -40,17 +40,27 @@ struct FlowSettings:View {
     @ViewState private var notice=""
     @ViewState private var clear=false
     @ViewState private var automatic=Releases.shared.updater?.updater.automaticallyChecksForUpdates ?? false
+    @AppStorage(SubtitleSize.key) private var captionSize=SubtitleSize.standard
+    @AppStorage("manifest2") private var manifest=Catalog.standard
+    @ViewState private var managing=false
+    @ViewState private var showVPN=false
     var body:some View {
         TabView{
+            LayoutSettings().tabItem{Label("Layout",systemImage:"rectangle.grid.2x2")}
             playback.tabItem{Label("Playback",systemImage:"play.circle")}
             storageView.tabItem{Label("Transfers",systemImage:"externaldrive")}
             personal.tabItem{Label("Profiles",systemImage:"person.2")}
             bindings.tabItem{Label("Shortcuts",systemImage:"keyboard")}
             updates.tabItem{Label("Updates",systemImage:"arrow.triangle.2.circlepath")}
-        }.formStyle(.grouped).frame(width:590,height:520)
+        }.formStyle(.grouped).frame(width:680,height:565)
     }
     var playback:some View {
         Form {
+            Section("Sources and privacy"){
+                TextField("HTTPS manifest",text:$manifest)
+                Button("Restore default source"){manifest=Catalog.standard}
+                Text("Use a trusted public provider without credentials. Cinemeta receives searches. Opening a title sends its ID to the provider. Peers see your IP address.").font(.caption)
+            }
             Section("Smart Pick"){
                 Picker("Preferred resolution",selection:$quality){ForEach(["Auto","720p","1080p","4K"],id:\.self){Text($0)}}
                 Toggle("Try another English source if streaming stalls",isOn:$fallback)
@@ -61,6 +71,9 @@ struct FlowSettings:View {
                 Picker("Audio",selection:$audio){ForEach(Preferences.languages+["Source default"],id:\.self){Text($0)}}
                 Picker("Subtitles",selection:$subtitles){ForEach(Preferences.languages+["Off","Source default"],id:\.self){Text($0)}}
                 Text("Applies to the next video when a matching embedded track exists.").font(.caption)
+            }
+            Section("Subtitle size"){
+                Stepper("Default size · "+String(captionSize)+"%",value:$captionSize,in:50...200,step:5)
             }
             Section("Online and imported captions"){
                 Picker("Font",selection:$font){ForEach(CaptionStyle.fonts,id:\.self){Text($0)}}
@@ -73,6 +86,17 @@ struct FlowSettings:View {
     }
     var storageView:some View {
         Form{
+            Section("Global bandwidth"){
+                TextField("Download · KiB/s",value:$lib.down,format:.number)
+                TextField("Upload · KiB/s",value:$lib.up,format:.number)
+                Text("Zero means unlimited. Catalog downloads use normal piece selection. Streams prioritize video playback.").font(.caption)
+                Button("Remove global download limit"){lib.down=0;lib.limits()}
+                if let id=lib.priorityID {
+                    Text("Priority · "+(lib.snapshots[id]?.name ?? "Download"))
+                    Button("Restore normal bandwidth sharing"){lib.prioritize(nil)}
+                }
+                Button("Manage VPN…"){showVPN=true}.sheet(isPresented:$showVPN){VPNPanel()}
+            }.onChange(of:lib.down){_,_ in lib.limits()}.onChange(of:lib.up){_,_ in lib.limits()}
             Section("Downloads"){
                 LabeledContent("Destination"){Button(URL(filePath:destination).lastPathComponent){if let path=choose(true){destination=path}}}
                 Toggle("Organize new titles by Movies or TV Shows and name",isOn:$organize)
@@ -91,6 +115,7 @@ struct FlowSettings:View {
                 if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white)}
             }
             Section("Storage"){
+                Button("Manage storage…"){managing=true}.sheet(isPresented:$managing){StorageManager(lib:lib)}
                 LabeledContent("Saved transfer data",value:bytes(lib.jobs.reduce(0){$0+(lib.snapshots[$1.id]?.value("done") ?? 0)}))
                 LabeledContent("Active stream",value:bytes(lib.stream.flatMap{lib.snapshots[$0.id]?.value("done")} ?? 0))
                 Picker("Stop temporary playback at",selection:$limit){
@@ -109,6 +134,7 @@ struct FlowSettings:View {
         profile=next
         Shelf.shared.reload()
         ViewingHistory.shared.reload()
+        Task {await Shelf.shared.poll()}
     }
     var personal:some View {
         Form {
@@ -127,7 +153,7 @@ struct FlowSettings:View {
                 .confirmationDialog("Clear this profile’s history and watched marks?",isPresented:$clear){
                     Button("Clear history",role:.destructive){
                         ViewingHistory.shared.clear()
-                        Shelf.shared.data.watched=[];Shelf.shared.data.episodes=[];Shelf.shared.data.recent=[]
+                        Shelf.shared.data.watched=[];Shelf.shared.data.episodes=[];Shelf.shared.data.recent=[];Shelf.shared.data.lastEpisode=nil;Shelf.shared.data.dismissed=nil
                     }
                 }
             }
@@ -151,7 +177,7 @@ struct FlowSettings:View {
     }
     var updates:some View {
         Form{
-            Section("TorrentFlow "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")){
+            Section("Pixel "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")){
                 if let updater=Releases.shared.updater {
                     Toggle("Automatically check for updates",isOn:$automatic).onChange(of:automatic){_,value in updater.updater.automaticallyChecksForUpdates=value}
                     Button("Check for updates"){updater.checkForUpdates(nil)}

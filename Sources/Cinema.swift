@@ -19,18 +19,24 @@ struct Cinema:View {
     @ViewState private var collection="Favorites"
     @ViewState private var collectionName=""
     @ViewState private var genre=""
-    var personal:Bool {["Collections","History","Watchlist","Calendar"].contains(page)}
+    var personal:Bool {["Collections","History","Watch Later","Calendar"].contains(page)}
 
     @AppStorage("catalogOrder") private var order=CatalogOrder.standard
     @ViewState private var selected:Film?
     var search:String {query.trimmingCharacters(in:.whitespacesAndNewlines)}
     var genres:[String] {Catalog.genres + (page=="Movies" ? [] : Catalog.seriesGenres)}
-    var activeGenre:String {genres.contains(genre) && (search.isEmpty || page=="Watchlist") ? genre : ""}
+    var activeGenre:String {genres.contains(genre) && (search.isEmpty || page=="Watch Later") ? genre : ""}
     var key:[String] {[page,search,activeGenre]}
     @ViewState private var issue=""
     @ViewState private var busy=false
     @ViewState private var retry=0
-    @ViewState private var settings=false
+    @AppStorage("posterWidth") private var width=146.0
+    @AppStorage("hoverPreview") private var hover=true
+    @ViewState private var hovering:String?
+    @ViewState private var preview:String?
+    @ViewState private var attempts=0
+    @ViewState private var translating=false
+    @ObservedObject private var history=ViewingHistory.shared
     @ViewState private var details:[String:Film]=[:]
     func enrich(_ f:Film) async {
         guard f.rating==nil,details[f.id]==nil,f.imdbURL != nil else{return}
@@ -54,9 +60,13 @@ struct Cinema:View {
             var seen=Set<String>()
             return (shelf.data.recent+shelf.data.watched).filter{seen.insert($0.id).inserted}
         }
-        guard page=="Watchlist" else{return titles}
-        return saved.filter{ (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) &&
+        guard page=="Watch Later" else{return titles}
+        return watchLater.filter{ (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) &&
             (activeGenre.isEmpty || $0.genres?.contains(activeGenre)==true) }
+    }
+    var watchLater:[Film] {
+        var seen=Set<String>()
+        return (saved+shelf.data.favorites).filter{seen.insert($0.id).inserted}
     }
     func marked(_ f:Film)->Bool {saved.contains{$0.id==f.id}}
     func toggle(_ f:Film){
@@ -76,7 +86,7 @@ struct Cinema:View {
                     Text(search.isEmpty ? page : "Search results").lineLimit(1)
                 }
                 Spacer()
-                if search.isEmpty || page=="Watchlist" {
+                if search.isEmpty || page=="Watch Later" {
                     Picker("Genre",selection:Binding(get:{activeGenre},set:{genre=$0})){
                         Text("All genres").tag("")
                         ForEach(genres,id:\.self){Text($0)}
@@ -89,7 +99,7 @@ struct Cinema:View {
                 }.labelsHidden().frame(width:177).help("Sort loaded titles. New pages are merged into this order.")
                 Button{filtering.toggle()}label:{PixelGlyph("filter").padding(2).background(filters.active ? Color.white:Color.clear).foregroundStyle(filters.active ? Color.black:Color.white)}
                     .help("Advanced filters").popover(isPresented:$filtering){FilterPanel(filter:$filters)}
-                Button{settings=true} label:{PixelGlyph("gear")}.help("Sources and privacy")
+                SettingsLink {PixelGlyph("gear")}.help("Settings")
             }.padding(.horizontal,22).padding(.vertical,14)
             if !languageIssue.isEmpty {Text(languageIssue).font(.caption)}
             if page=="Collections" {
@@ -107,37 +117,18 @@ struct Cinema:View {
             }
             ScrollView{
             VStack(alignment:.leading,spacing:22){
-                if page=="Discover" && !privacy && search.isEmpty && activeGenre.isEmpty {
-                    ContinueWatching(resume:resume)
-                }
-                if let hero=ordered.first,query.isEmpty {
-                    ZStack(alignment:.bottomLeading){
-                        GeometryReader{ geo in
-                            AsyncImage(url:URL(string:hero.background ?? "")){image in
-                                image.resizable().scaledToFill()
-                            } placeholder:{Color.white.opacity(0.35)}
-                            .frame(width:geo.size.width,height:geo.size.height,alignment:.top).clipped()
+                if page=="Discover",search.isEmpty {
+                    if !privacy {
+                        ShowRail(shows:shelf.shows,removable:true,open:{selected=$0},resume:resume)
+                    }
+                    if activeGenre.isEmpty && !filters.active {
+                        ForEach(shelf.data.layout ?? HomeRow.allCases,id:\.self){row in
+                            if shelf.data.hidden?.contains(row) != true {home(row,ordered)}
                         }
-                        LinearGradient(colors:[.black.opacity(0.94),.black.opacity(0.52),.clear],startPoint:.leading,endPoint:.trailing)
-                        LinearGradient(colors:[.clear,.black.opacity(0.75)],startPoint:.center,endPoint:.bottom)
-                            .contentShape(Rectangle()).onTapGesture{selected=hero}
-                        VStack(alignment:.leading,spacing:11){
-                            PixelHeading("Spotlight",unit:1.5).foregroundStyle(.black).padding(7).background(.white, in:PixelFrame())
-                            Text(hero.name).font(.system(size:34,weight:.bold,design:.default)).lineLimit(2).onTapGesture{selected=hero}
-                            Text((details[hero.id] ?? hero).summary).font(.subheadline.bold())
-                            Text(hero.description ?? "").font(.system(size:13,design:.default)).lineLimit(3).foregroundStyle(.white.opacity(0.85))
-                                .onTapGesture{selected=hero}
-                            HStack{
-                                Button{selected=hero} label:{HStack{PixelGlyph("play.fill",size:12);Text("View details").font(.system(size:13,weight:.bold,design:.monospaced))}}
-                                    .buttonStyle(.plain).padding(.horizontal,15).padding(.vertical,8)
-                                    .foregroundStyle(.black).background(.white,in:PixelFrame())
-                                Button{toggle(hero)} label:{PixelGlyph(marked(hero) ? "checkmark":"plus")}
-                                    .help("Toggle watchlist")
-                            }.controlSize(.large)
-                        }.frame(maxWidth:430,alignment:.leading).padding(28)
-                    }.frame(height:330).clipShape(PixelFrame())
-
-                }
+                    } else if let f=ordered.first {spotlight(f)}
+                } else if page=="Watch Later" && !privacy {
+                    ShowRail(shows:ordered.filter{$0.type=="series"},removable:false,open:{selected=$0},resume:resume)
+                } else if let hero=ordered.first,query.isEmpty {spotlight(hero)}
                 if page=="Upcoming" {Text("Upcoming films · next 180 days · Wikidata").foregroundStyle(.secondary)}
                 if page=="For You" && ordered.isEmpty {Text("Watch titles or add favorites to build personal recommendations.").foregroundStyle(.secondary)}
                 grid(ordered)
@@ -146,12 +137,18 @@ struct Cinema:View {
                     Text(issue)
                     Button("Retry"){advance()}
                 } else if !offsets.isEmpty {
-                    Button("Load more"){advance()}.frame(maxWidth:.infinity)
+                    if translating {ProgressView().controlSize(.small)}
+                    Button("Load more"){attempts=0;advance()}.frame(maxWidth:.infinity)
+                        .id(String(titles.count)+"-"+String(ordered.count)+"-"+String(translating))
                         .onScrollVisibilityChange(threshold:0.1){visible in
-                            if visible && !filters.active && page != "For You" && !busy && issue.isEmpty && !offsets.isEmpty {advance()}
+                            guard visible,!translating,!busy,issue.isEmpty,!offsets.isEmpty,languageIssue.isEmpty else{return}
+                            if !filters.language.isEmpty && unfiltered.contains(where:{languages[$0.id]==nil}) {return}
+                            if ordered.isEmpty && attempts>=4 {return}
+                            attempts=ordered.isEmpty ? attempts+1:0
+                            advance()
                         }
                 } else if list.isEmpty {
-                    ContentUnavailableView(page=="Watchlist" && search.isEmpty && activeGenre.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
+                    ContentUnavailableView(page=="Watch Later" && search.isEmpty && activeGenre.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
                 }
             }.padding(.horizontal,22).padding(.bottom,22)
             }.id(key+[order.rawValue])
@@ -164,7 +161,7 @@ struct Cinema:View {
                 SourcePanel(film:details[f.id] ?? f,related:titles+saved,navigate:{selected=$0},manifest:manifest,saved:marked(f),bookmark:{toggle(details[f.id] ?? f)},folder:folder,back:{selected=nil},queue:{jobs in selected=nil;season(jobs)}){release,episode,temporary,alternates in
                     guard let link=release.magnet else{return}
                     var j=Transfer(source:link,folder:folder)
-                    j.sequential=true
+                    j.sequential=temporary
                     j.film=details[f.id] ?? f
                     j.fileIndex=release.fileIdx.flatMap{$0 < 0 ? nil : $0}
                     if let episode,let index=j.fileIndex {j.episodeIDs=[index:episode.id]}
@@ -179,6 +176,8 @@ struct Cinema:View {
         .task(id:key+[String(retry)]){await load()}
         .task(id:key+[filters.language,String(unfiltered.count)]){
             languageIssue=""
+            translating = !filters.language.isEmpty
+            defer {if !Task.isCancelled {translating=false}}
             guard !filters.language.isEmpty else{return}
             let films=unfiltered.filter{languages[$0.id]==nil}
             for i in stride(from:0,to:films.count,by:50){
@@ -190,26 +189,79 @@ struct Cinema:View {
                 }catch{if !Task.isCancelled {languageIssue="Language lookup unavailable."};return}
             }
         }
-        .sheet(isPresented:$settings){
-            VStack(alignment:.leading,spacing:16){
-                Text("Sources and privacy").font(.title2.bold())
-                Text("Cinemeta receives searches and supplies artwork and metadata. Opening a title sends its ID to the configured provider. Torrent downloads expose your IP to peers.")
-                Text("Stremio provider · HTTPS manifest URL").bold()
-                TextField("Manifest URL",text:$manifest)
-                Text("Use a trusted public provider without credentials. Only BitTorrent sources are supported. Settings are stored locally.")
-                HStack{Button("Reset to Torrentio"){manifest=Catalog.standard};Spacer();Button("Done"){settings=false}}
-            }.padding(24).frame(width:480)
+        .task(id:hovering){
+            preview=nil
+            guard let id=hovering,hover else{return}
+            do {try await Task.sleep(for:.milliseconds(420))}catch{return}
+            preview=id
+        }
+        .onChange(of:filters){_,_ in attempts=0}
+        .onChange(of:key){_,_ in attempts=0;hovering=nil;preview=nil}
+    }
+    private func spotlight(_ hero:Film)->some View {
+        ZStack(alignment:.bottomLeading){
+            GeometryReader{ geo in
+                AsyncImage(url:URL(string:hero.background ?? "")){image in
+                    image.resizable().scaledToFill()
+                } placeholder:{Color.white.opacity(0.35)}
+                .frame(width:geo.size.width,height:geo.size.height,alignment:.top).clipped()
+            }
+            LinearGradient(colors:[.black.opacity(0.94),.black.opacity(0.52),.clear],startPoint:.leading,endPoint:.trailing)
+            LinearGradient(colors:[.clear,.black.opacity(0.75)],startPoint:.center,endPoint:.bottom)
+                .contentShape(Rectangle()).onTapGesture{selected=hero}
+            VStack(alignment:.leading,spacing:11){
+                PixelHeading("Spotlight",unit:1.5).foregroundStyle(.black).padding(7).background(.white, in:PixelFrame())
+                Text(hero.name).font(.system(size:34,weight:.bold,design:.default)).lineLimit(2).onTapGesture{selected=hero}
+                Text((details[hero.id] ?? hero).summary).font(.subheadline.bold())
+                Text(hero.description ?? "").font(.system(size:13,design:.default)).lineLimit(3).foregroundStyle(.white.opacity(0.85))
+                    .onTapGesture{selected=hero}
+                HStack{
+                    Button{selected=hero} label:{HStack{PixelGlyph("play.fill",size:12);Text("View details").font(.system(size:13,weight:.bold,design:.monospaced))}}
+                        .buttonStyle(.plain).padding(.horizontal,15).padding(.vertical,8)
+                        .foregroundStyle(.black).background(.white,in:PixelFrame())
+                    Button{toggle(hero)} label:{PixelGlyph(marked(hero) ? "checkmark":"plus")}
+                        .help("Toggle watchlist")
+                }.controlSize(.large)
+            }.frame(maxWidth:430,alignment:.leading).padding(28)
+        }.frame(height:330).clipShape(PixelFrame())
+
+    }
+    @ViewBuilder private func home(_ row:HomeRow,_ items:[Film])->some View {
+        switch row {
+        case .resume: if !privacy {ContinueWatching(resume:resume)}
+        case .spotlight: if let hero=items.first {spotlight(hero)}
+        default:
+            let films=row == .saved ? watchLater.filter{$0.type != "series"}:shelf.recommendations(items).filter{!(shelf.data.dismissed ?? []).contains($0.id)}
+            if !films.isEmpty {
+                PixelHeading(row.rawValue)
+                ScrollView(.horizontal){
+                    LazyHStack(spacing:16) {
+                        ForEach(films.prefix(12)){f in
+                            Button{selected=f}label:{
+                                VStack(alignment:.leading){
+                                    AsyncImage(url:f.poster.flatMap(URL.init(string:))){img in
+                                        img.resizable().scaledToFill()
+                                    }placeholder:{Color.gray.opacity(0.25)}
+                                    .frame(width:width,height:width*1.48).clipShape(PixelFrame())
+                                    Text(f.name).lineLimit(1)
+                                }.frame(width:width)
+                            }.buttonStyle(.plain).overlay(alignment:.topLeading){Heart(film:f).padding(5)}
+                        }
+                    }
+                }
+            }
         }
     }
+
     func grid(_ items:[Film])->some View {
-        LazyVGrid(columns:[GridItem(.adaptive(minimum:146),spacing:14)],alignment:.leading,spacing:20){
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:width),spacing:14)],alignment:.leading,spacing:20){
             ForEach(items){ f in
                 Button{selected=f} label:{
                     VStack(alignment:.leading,spacing:6){
                         AsyncImage(url:URL(string:f.poster ?? "")){image in
                             image.resizable().scaledToFill()
                         }placeholder:{ZStack{Color.gray.opacity(0.2);Image(systemName:"film")}}
-                        .frame(width:146,height:216).clipShape(PixelFrame())
+                        .frame(width:width,height:width*1.48).clipShape(PixelFrame())
                         .overlay(alignment:.topTrailing){
                             if !privacy {PixelGlyph(shelf.seen(f) ? "checkmark":"unwatched", size:13)
                                 .foregroundStyle(shelf.seen(f) ? Color.black:Color.white)
@@ -221,8 +273,26 @@ struct Cinema:View {
                             Spacer(minLength:0)
                             if let rating=(details[f.id] ?? f).rating {Text(rating).foregroundStyle(.white).fixedSize()}
                         }.font(.caption).task(id:f.id){await enrich(f)}
-                    }.frame(width:146,alignment:.leading).contentShape(Rectangle())
+                    }.frame(width:width,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                .overlay(alignment:.top){
+                    if hover,preview==f.id {
+                        let info=details[f.id] ?? f
+                        VStack(alignment:.leading,spacing:6) {
+                            Button {selected=f}label:{
+                                VStack(alignment:.leading){
+                                    Text(info.rating ?? info.releaseInfo ?? "").font(.caption.bold())
+                                    Text(info.description ?? "View details").font(.system(size:12)).lineLimit(5)
+                                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            Button(marked(f) ? "− Watch Later":"+ Watch Later"){toggle(info)}.buttonStyle(.plain).font(.caption.bold())
+                            Button("▶ Trailer"){TrailerWindow.shared.open(info)}.buttonStyle(.plain)
+                        }.padding(9).padding(.top,30).frame(width:width,height:width*1.48).background(.black.opacity(0.9),in:PixelFrame())
+                    }
+                }
+                .overlay(alignment:.topLeading){Heart(film:details[f.id] ?? f).padding(5)}
+                .onHover {inside in if inside {hovering=f.id} else if hovering==f.id {hovering=nil;preview=nil}}
+                .onDisappear{if hovering==f.id {hovering=nil;preview=nil}}
                 .contextMenu{
                     LibraryActions(film:details[f.id] ?? f)
                     Button(marked(f) ? "Remove from watchlist":"Save to watchlist"){toggle(details[f.id] ?? f)}}
@@ -280,6 +350,7 @@ struct SourcePanel:View{
     let film:Film
     let related:[Film]
     let navigate:(Film)->Void
+    @ObservedObject private var shelf=Shelf.shared
     @ViewState private var person=""
     @ViewState private var moreFilms=[Film]()
     @AppStorage("quality") var preferred="Auto"
@@ -318,8 +389,11 @@ struct SourcePanel:View{
                 LinearGradient(colors:[.black.opacity(0.6),.black.opacity(0.2),Color(white:0.065).opacity(0.99)],startPoint:.top,endPoint:.bottom)
                 HStack(spacing:16) {
                     VStack(alignment:.leading){
-                        Button(action:back){Label("Back",systemImage:"chevron.left")}
-                            .keyboardShortcut(.cancelAction).controlSize(.large)
+                        HStack{
+                            Heart(film:info)
+                            Button(action:back){Label("Back",systemImage:"chevron.left")}
+                                .keyboardShortcut(.cancelAction).controlSize(.large)
+                        }
                         ScrollView {
                             biography.frame(minHeight:max(0,geo.size.height-90),alignment:.bottomLeading)
                         }
@@ -344,8 +418,9 @@ struct SourcePanel:View{
             busy=true;issue="";results=[];quality="All"
             do{
                 if film.type=="series" && episode.isEmpty {
-                    episodes=try await Catalog.episodes(film.id)
-                    if let first=episodes.first(where:{$0.season>0}) ?? episodes.first {episode=first.id;return}
+                    episodes=Shelf.ordered(try await Catalog.episodes(film.id))
+                    let suggested=Preferences.privateMode ? nil:shelf.suggested(film,episodes,ViewingHistory.shared.items)
+                    if let first=suggested ?? episodes.first {episode=first.id;return}
                     issue="No episodes listed."
                 }else{
                     let id=film.id+(episode.isEmpty ? "" : ":"+episode)
@@ -371,7 +446,7 @@ struct SourcePanel:View{
             HStack {
                 TrailerButton(film:info)
                 Button{saved.toggle();bookmark()} label:{
-                    Label(saved ? "Saved":"Watchlist",systemImage:saved ? "checkmark":"plus")
+                    Label(saved ? "Saved":"Watch Later",systemImage:saved ? "checkmark":"plus")
                 }.controlSize(.large)
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
@@ -391,9 +466,21 @@ struct SourcePanel:View{
         VStack(alignment:.leading,spacing:12){
             Text(URL(string:manifest)?.host ?? "Sources").font(.headline)
             if !episodes.isEmpty {
+                let season=currentEpisode?.season ?? episodes[0].season
+                Picker("Season",selection:Binding(get:{season},set:{ value in
+                    if let first=episodes.first(where:{$0.season==value}) {episode=first.id}
+                })){
+                    ForEach(Set(episodes.map(\.season)).sorted(),id:\.self){n in Text("Season "+String(n)).tag(n)}
+                }
                 Picker("Episode",selection:$episode){
-                    ForEach(episodes){e in Text(e.label).tag(e.id)}
-                }.labelsHidden().frame(maxWidth:.infinity)
+                    ForEach(episodes.filter{$0.season==season}){e in
+                        let seen = !Preferences.privateMode && shelf.data.episodes.contains(film.id+":"+e.id)
+                        Text((seen ? "✓ ":"")+String(e.number)+". "+(e.name ?? "Episode")).tag(e.id)
+                    }
+                }
+                if !Preferences.privateMode,let point=shelf.unfinished(film,ViewingHistory.shared.items),point.episode==episode {
+                    Text("Resume at "+String(format:"%d:%02d",point.seconds/60,point.seconds%60)).font(.caption)
+                }
                 if let e=currentEpisode {Button("Download season \(e.season)…"){seasonSheet=true}}
             }
             HStack{
@@ -469,12 +556,12 @@ private struct ContinueWatching:View {
     }
 
     var body:some View {
-        if !history.items.isEmpty {
+        if history.items.contains(where:{$0.film?.type != "series"}) {
             VStack(alignment:.leading,spacing:12){
                 PixelHeading("Continue Watching")
                 ScrollView(.horizontal,showsIndicators:false){
                     LazyHStack(spacing:16){
-                        ForEach(history.items){point in
+                        ForEach(history.items.filter{$0.film?.type != "series"}){point in
                             Button{resume(point)} label:{
                                 VStack(alignment:.leading,spacing:6){
                                     ZStack(alignment:.bottomLeading){

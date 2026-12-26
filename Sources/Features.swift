@@ -38,6 +38,13 @@ enum Preferences {
 }
 
 struct ShelfData:Codable {
+    var layout:[HomeRow]?
+    var hidden:[HomeRow]?
+    var actors:[String]?
+    var dismissed:[String]?
+    var checked:[String:Date]?
+    var lastEpisode:[String:String]?
+    var alerts:Bool?
     var watched=[Film]()
     var favorites=[Film]()
     var groups=[String:[Film]]()
@@ -46,6 +53,7 @@ struct ShelfData:Codable {
 }
 final class Shelf:ObservableObject {
     static let shared=Shelf()
+    var checking=false
     @Published var data=ShelfData(){didSet{if let json=try? JSONEncoder().encode(data){try? json.write(to:file,options:.atomic)}}}
     var file:URL {storage.appending(path:"shelf"+Preferences.suffix+".json")}
     init(){reload()}
@@ -56,7 +64,12 @@ final class Shelf:ObservableObject {
         var copy=data
         copy.watched.removeAll{$0.id==film.id}
         copy.watched.insert(film,at:0)
-        if let episode {copy.episodes.insert(film.id+":"+episode)}
+        if let episode {
+            copy.episodes.insert(film.id+":"+episode)
+            var last=copy.lastEpisode ?? [:]
+            last[film.id]=episode
+            copy.lastEpisode=last
+        }
         data=copy
     }
     func remember(_ film:Film){
@@ -66,13 +79,33 @@ final class Shelf:ObservableObject {
     func toggle(_ film:Film,group:String){
         var items=group=="Favorites" ? data.favorites : data.groups[group] ?? []
         if items.contains(where:{$0.id==film.id}){items.removeAll{$0.id==film.id}}else{items.insert(film,at:0)}
-        if group=="Favorites" {data.favorites=items}else{data.groups[group]=items}
+        if group=="Favorites" {
+            var next=data
+            next.favorites=items
+            if film.type=="series",items.contains(where:{$0.id==film.id}){
+                var dates=next.checked ?? [:];dates[film.id]=Date();next.checked=dates
+                next.dismissed?.removeAll{$0==film.id}
+            }
+            data=next
+        }else{data.groups[group]=items}
     }
     func recommendations(_ titles:[Film])->[Film] {
-        let tastes=(data.favorites+data.recent.prefix(20)+data.watched.prefix(20)).flatMap{$0.genres ?? []}
-        let scores=Dictionary(grouping:tastes,by:{$0}).mapValues(\.count)
-        return titles.filter{!seen($0)}.map{f in (f,(f.genres ?? []).reduce(0){$0+(scores[$1] ?? 0)})}
-            .filter{$0.1>0}.sorted{$0.1>$1.1}.map{$0.0}
+        guard !Preferences.privateMode else{return []}
+        var genres=[String:Int](),cast=[String:Int]()
+        for film in data.favorites+data.recent.prefix(20)+data.watched.prefix(20) {
+            let weight=favorite(film) ? 4:1
+            for g in film.genres ?? [] {genres[g,default:0]+=weight}
+            for a in film.cast ?? [] {cast[a,default:0]+=weight*2}
+        }
+        for a in data.actors ?? [] {cast[a,default:0]+=30}
+        var ranked=[(Film,Int)]()
+        for f in titles where !seen(f) && !favorite(f) {
+            var score=0
+            for g in f.genres ?? [] {score+=genres[g] ?? 0}
+            for a in f.cast ?? [] {score+=cast[a] ?? 0}
+            if score>0 {ranked.append((f,score))}
+        }
+        return ranked.sorted{$0.1>$1.1}.map{$0.0}
     }
 }
 
@@ -124,7 +157,7 @@ extension Library {
                 stopStream()
             }
             for job in jobs where activeIDs.contains(job.id) {
-                if reason.isEmpty {job.apply()}else{controlTask(job.id,true,0,0,false)}
+                if reason.isEmpty {applyLimits(job)}else{controlTask(job.id,true,0,0,false)}
             }
         }
     }

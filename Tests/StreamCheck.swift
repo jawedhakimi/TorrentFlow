@@ -63,16 +63,18 @@ import VLCKit
             precondition(!controller.cursorHidden)
             print("Cursor restored")
         }
+        let direct=ProcessInfo.processInfo.environment["FLOW_DIRECT_KEYS"]=="1"
         func press(_ key:String,_ code:UInt16) {
             let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,characters:key,charactersIgnoringModifiers:key,isARepeat:false,keyCode:code)!
-            app.sendEvent(event)
+            if direct {precondition(controller.handleShortcut(event))}
+            else {app.sendEvent(event)}
         }
-        if !window.isKeyWindow {
+        if !direct && !window.isKeyWindow {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             settle(0.5)
         }
-        precondition(window.isKeyWindow,"Keyboard test requires a focused player")
+        precondition(direct || window.isKeyWindow,"Keyboard test requires a focused player")
         press("m",46)
         precondition(engine.audio?.isMuted==true)
         press("m",46)
@@ -121,6 +123,14 @@ import VLCKit
             print("Restored",!window.styleMask.contains(.fullScreen),!controller.isFullScreen,controller.videoFrame)
             precondition(expanded && !controller.isFullScreen && !window.styleMask.contains(.fullScreen))
         }
+        let beforeMini=window.frame
+        controller.miniPlayer()
+        settle(0.3)
+        precondition(window.level == .floating && window.frame.width<beforeMini.width)
+        controller.miniPlayer()
+        settle(0.3)
+        precondition(window.level == .normal && window.frame.size==beforeMini.size)
+        print("Floating player and restoration passed")
         Playback.shared.stop()
         controller.stop()
         precondition(!controller.keepingDisplayAwake)

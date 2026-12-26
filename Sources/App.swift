@@ -2,17 +2,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 import AVKit
 
-@main struct TorrentFlowApp: App {
+@main struct PixelApp: App {
     @StateObject var library = Library()
     var body: some Scene {
-        Window("TorrentFlow",id:"main"){
+        Window("Pixel",id:"main"){
             Dashboard(lib:library).pixelTheme()
                 .frame(minWidth:850,minHeight:520)
         }.defaultSize(width:1080,height:670)
         .commands { ShortcutHelpCommands() }
 
         Settings {FlowSettings(lib:library).pixelTheme()}
-        MenuBarExtra("TorrentFlow",systemImage:"arrow.down.circle"){
+        MenuBarExtra("Pixel",systemImage:"arrow.down.circle"){
             TransferMini(lib:library).pixelTheme()
         }.menuBarExtraStyle(.window)
         Window("Keyboard Shortcuts",id:"player-shortcuts"){
@@ -43,11 +43,10 @@ struct Dashboard:View {
     @ViewState private var query = ""
     @ViewState private var draft:Transfer?
     @ViewState private var removing:Transfer?
-    @ViewState private var vpn=false
-    @ViewState private var limits = false
+    @AppStorage("iconRail") private var compact=false
     @AppStorage("destination") var destination = URL.downloadsDirectory.path
     @AppStorage("profile") var profile="Default"
-    let browse = ["Discover","Movies","TV Shows","Trending","Upcoming","Calendar","For You","Watchlist","Collections","History","Downloaded"]
+    let browse = ["Discover","Movies","TV Shows","Trending","Upcoming","Calendar","For You","Watch Later","Collections","History","Downloaded"]
     let browseIcons = ["sparkles.tv","film","tv","chart.line.uptrend.xyaxis","clock","calendar","sparkles","bookmark","heart","clock.arrow.circlepath","externaldrive"]
     let groups = ["All transfers","Downloads","Seeding","Paused","Scheduled"]
     let icons = ["tray.full","arrow.down.circle","arrow.up.circle","pause.circle","clock"]
@@ -88,7 +87,29 @@ struct Dashboard:View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(section==key ? .isSelected : [])
     }
-    var sidebar:some View {
+    @ViewBuilder var sidebar:some View {
+        if compact {
+            ScrollView {
+                VStack(spacing:6){
+                    PixelGlyph("pixelP",size:24).padding(6)
+                    ForEach(browse,id:\.self){name in rail(name,browseIcons[browse.firstIndex(of:name)!])}
+                    Divider()
+                    ForEach(groups,id:\.self){name in rail(name,icons[groups.firstIndex(of:name)!])}
+                    SettingsLink{PixelGlyph("gear")}.buttonStyle(.plain).help("Settings")
+                }.frame(maxWidth:.infinity)
+            }.background(Color(white:0.065)).navigationSplitViewColumnWidth(min:52,ideal:52,max:52)
+        } else {expandedSidebar}
+    }
+    private func rail(_ name:String,_ icon:String)->some View {
+        Button {
+            query="";section=name;selected=lib.jobs.first{matches($0,name)}?.id
+        } label:{
+            PixelGlyph(icon).frame(width:36,height:32)
+                .foregroundStyle(section==name ? Color.black:Color.white)
+                .background(section==name ? Color.white:Color.clear,in:PixelFrame())
+        }.buttonStyle(.plain).help(name).accessibilityLabel(name)
+    }
+    var expandedSidebar:some View {
         VStack(spacing: 0) {
             sidebarNavigation
             Divider()
@@ -99,7 +120,7 @@ struct Dashboard:View {
     private var sidebarNavigation: some View {
         ScrollView{
             VStack(alignment:.leading,spacing:2){
-                SettingsLink {HStack{PixelGlyph("user");Text(profile).lineLimit(1)}}.buttonStyle(.plain)
+                SettingsLink {HStack{PixelGlyph("pixelP",size:23);PixelHeading("Pixel");Spacer();Text(profile).font(.caption).lineLimit(1)}}.buttonStyle(.plain)
                 if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white).font(.caption)}
                 PixelHeading("Watch",unit:1.5).padding(.vertical,7).foregroundStyle(.secondary)
                 ForEach(browse,id:\.self){name in destinationRow(name,browseIcons[browse.firstIndex(of:name)!],name)}
@@ -133,8 +154,7 @@ struct Dashboard:View {
                 Text(lib.streamingStatus).font(.caption)
                 Button("Stop streaming"){lib.stopStream()}.disabled(lib.saving != nil)
             }
-            Button { vpn=true } label: { HStack { PixelGlyph("globe",size:14);Text("VPN…") } }
-            Button("Bandwidth limits…"){limits=true}.padding(.top,6)
+            SettingsLink {Label("Settings",systemImage:"gearshape")}
         }.monospacedDigit().frame(maxWidth:.infinity,alignment:.leading).padding(12)
     }
     func rowActions(_ j:Transfer,_ s:Stats)->some View {
@@ -151,6 +171,12 @@ struct Dashboard:View {
                     .help("Reveal the downloaded file in Finder")
             }
             Spacer(minLength:0)
+            if !s.complete && !resume {
+                Button {lib.prioritize(lib.priorityID==j.id ? nil:j.id)} label:{
+                    Image(systemName:lib.priorityID==j.id ? "bolt.fill":"bolt")
+                }.help(lib.priorityID==j.id ? "Stop prioritizing":"Prioritize this transfer. Other background downloads are limited to 32 KiB/s each.")
+                .accessibilityLabel("Prioritize download")
+            }
             Button(resume ? "Resume":"Pause",systemImage:resume ? "arrow.down.circle.fill":"pause.fill"){
                 toggle(j)
             }
@@ -260,19 +286,11 @@ struct Dashboard:View {
                 draft=nil
             }
         }
-        .sheet(isPresented:$vpn){VPNPanel()}
-        .sheet(isPresented:$limits){
-            VStack{
-                Text("Global bandwidth").font(.headline)
-                Rates(down:$lib.down,up:$lib.up)
-                Button("Done"){limits=false}.keyboardShortcut(.defaultAction)
-            }.padding(24).frame(width:340).onDisappear{lib.limits()}
-        }
         .alert("Delete transfer?",isPresented:Binding(get:{removing != nil},set:{if !$0{removing=nil}}),presenting:removing){j in
             Button("Delete transfer",role:.destructive){lib.remove(j)}
             Button("Cancel",role:.cancel){}
-        } message:{j in Text("Remove “\(stats(j).name)” from TorrentFlow? Downloaded files will stay on disk.")}
-        .alert("TorrentFlow",isPresented:Binding(get:{lib.message != nil},set:{if !$0{lib.message=nil}})){
+        } message:{j in Text("Remove “\(stats(j).name)” from Pixel? Downloaded files will stay on disk.")}
+        .alert("Pixel",isPresented:Binding(get:{lib.message != nil},set:{if !$0{lib.message=nil}})){
             Button("OK"){lib.message=nil}
         } message:{Text(lib.message ?? "")}
     }

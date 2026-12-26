@@ -61,7 +61,7 @@ final class SystemVideo:NSObject,NSWindowDelegate {
         window=w
         w.isReleasedWhenClosed=false
         w.delegate=self
-        w.title="TorrentFlow · Picture in Picture & AirPlay"
+        w.title="Pixel · Picture in Picture & AirPlay"
         w.contentView=video
         let route=AVRoutePickerView(frame:NSRect(x:0,y:0,width:32,height:24))
         route.player=p
@@ -73,7 +73,7 @@ final class SystemVideo:NSObject,NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
         observation=p.observe(\.status,options:[.initial,.new]){[weak self] player,_ in
             if player.status == .failed {
-                DispatchQueue.main.async{self?.window?.title="Unsupported format · Close this window to return to TorrentFlow"}
+                DispatchQueue.main.async{self?.window?.title="Unsupported format · Close this window to return to Pixel"}
             }
         }
         p.seek(to:CMTime(seconds:Double(position),preferredTimescale:600))
@@ -108,7 +108,7 @@ final class MediaKeys {
     func publish(_ title:String,_ elapsed:Int,_ duration:Int,_ speed:Double){
         guard !handlers.isEmpty else{return}
         let center=MPNowPlayingInfoCenter.default()
-        center.nowPlayingInfo=[MPMediaItemPropertyTitle:Preferences.privateMode ? "TorrentFlow":title,MPMediaItemPropertyPlaybackDuration:duration,MPNowPlayingInfoPropertyElapsedPlaybackTime:elapsed,MPNowPlayingInfoPropertyPlaybackRate:speed]
+        center.nowPlayingInfo=[MPMediaItemPropertyTitle:Preferences.privateMode ? "Pixel":title,MPMediaItemPropertyPlaybackDuration:duration,MPNowPlayingInfoPropertyElapsedPlaybackTime:elapsed,MPNowPlayingInfoPropertyPlaybackRate:speed]
         center.playbackState=speed>0 ? .playing:.paused
     }
     func stop(){

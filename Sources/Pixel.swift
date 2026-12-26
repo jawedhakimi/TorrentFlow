@@ -7,6 +7,7 @@ struct PixelGlyph: View {
     init(_ name: String, size: CGFloat = 18) { self.name = name; self.size = size }
 
     private static let patterns: [String: [Int]] = [
+        "pixelP":[252,254,198,198,254,252,192,192,192],
         "sparkles.tv":[16,84,56,511,273,313,273,511,56],
         "film":[511,325,455,325,511,325,455,325,511],
         "tv":[0,511,257,257,257,257,511,16,124],

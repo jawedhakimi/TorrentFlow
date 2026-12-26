@@ -48,7 +48,7 @@ struct Editor:View {
             Toggle("Schedule start",isOn:Binding(get:{job.waiting},set:{job.scheduled = $0 ? Date().addingTimeInterval(3600):nil; job.paused=false}))
             if job.waiting {
                 DatePicker("Start",selection:Binding(get:{job.scheduled ?? Date()},set:{job.scheduled=$0}))
-                Text("Keep TorrentFlow running for scheduled starts.").font(.caption)
+                Text("Keep Pixel running for scheduled starts.").font(.caption)
             }
             Rates(down:$job.down,up:$job.up)
             Text("Active transfers share data with peers and continue seeding after completion.").font(.callout).foregroundStyle(.secondary)
@@ -89,7 +89,7 @@ struct Inspector:View {
                 if let path=s.primary {
                     Button(s.complete ? "Play" : "Watch now"){play(path)}.buttonStyle(.borderedProminent)
                         .disabled(job.waiting || (job.paused && !s.complete))
-                    if !s.complete {Text(job.paused ? "Resume the transfer to watch." : "Playback waits for verified pieces. Keep TorrentFlow open.").font(.caption)}
+                    if !s.complete {Text(job.paused ? "Resume the transfer to watch." : "Playback waits for verified pieces. Keep Pixel open.").font(.caption)}
                 } else if s.files.isEmpty {Text("Waiting for the file list…").font(.caption)}
                 if !playbackError.isEmpty {Text(playbackError).foregroundStyle(.white)}
                 if let date=job.scheduled { Text(date.formatted()) }

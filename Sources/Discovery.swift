@@ -6,7 +6,7 @@ struct TransferMini:View {
     var body:some View {
         VStack(alignment:.leading,spacing:14){
             HStack{
-                PixelHeading("TorrentFlow",unit:1.5)
+                PixelHeading("Pixel",unit:1.5)
                 Spacer()
                 Button("Open"){openWindow(id:"main");NSApp.activate(ignoringOtherApps:true)}
             }
@@ -40,26 +40,28 @@ struct TransferMini:View {
 struct DownloadedLibrary:View {
     @ObservedObject var lib:Library
     let query:String
+    @AppStorage("posterWidth") private var width=146.0
     var body:some View {
         let jobs=lib.jobs.filter{job in
             guard let s=lib.snapshots[job.id],s.complete,s.primary != nil else{return false}
             return query.isEmpty || s.name.localizedCaseInsensitiveContains(query)
         }
         ScrollView{
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:160))],spacing:22){
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:width))],spacing:22){
                 ForEach(jobs){job in
                     if let s=lib.snapshots[job.id],let path=s.primary {
                         VStack(alignment:.leading){
                             Button{play(job,s,path)}label:{
                                 ZStack{
-                                    AsyncImage(url:job.film?.poster.flatMap(URL.init(string:))){img in
-                                        img.resizable().scaledToFill()
-                                    }placeholder:{Color.white.opacity(0.25)}
-                                    .frame(width:158,height:230).clipped()
+                                    OfflinePoster(film:job.film).frame(width:width,height:width*1.48).clipped()
                                     Image(systemName:"play.circle.fill").font(.largeTitle).shadow(radius:6)
                                 }.clipShape(PixelFrame())
                             }.buttonStyle(.plain)
-                            Text(s.name).lineLimit(1)
+                            Text(s.name).lineLimit(1).help(s.name)
+                            if let film=job.film {
+                                Text(film.summary).font(.caption).lineLimit(2)
+                                Text(film.description ?? "").font(.caption).lineLimit(3).help(film.description ?? "")
+                            }
                             HStack{
                                 Button("Go to file"){s.revealDownload(job)}
                                 Menu("Files"){
@@ -67,8 +69,8 @@ struct DownloadedLibrary:View {
                                         Button(URL(filePath:file).lastPathComponent){play(job,s,file)}
                                     }
                                 }
-                            }.controlSize(.small)
-                        }.frame(width:158)
+                            }.controlSize(.mini)
+                        }.frame(width:width)
                     }
                 }
             }.padding()
@@ -186,7 +188,7 @@ enum DiscoveryAPI {
         var parts=URLComponents(string:"https://query.wikidata.org/sparql")!
         parts.queryItems=[URLQueryItem(name:"format",value:"json"),URLQueryItem(name:"query",value:text)]
         var request=URLRequest(url:parts.url!,timeoutInterval:18)
-        request.setValue("TorrentFlow/2.2 (https://github.com/jawedhakimi/TorrentFlow)",forHTTPHeaderField:"User-Agent")
+        request.setValue("Pixel/2.3 (https://github.com/jawedhakimi/TorrentFlow)",forHTTPHeaderField:"User-Agent")
         let (data,_)=try await URLSession.shared.data(for:request)
         return try JSONDecoder().decode(DataSet.self,from:data).results.bindings
     }
