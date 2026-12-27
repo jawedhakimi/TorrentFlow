@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UserNotifications
 import IOKit.ps
@@ -123,33 +124,77 @@ enum StreamCache {
     static func mark(_ url:URL){
         try? Data("TorrentFlow".utf8).write(to:url.appending(path:".torrentflow-cache"))
     }
-    static func clean(excluding:String?){
+    static var hours:Int {max(0,min(720,UserDefaults.standard.object(forKey:"cacheHours") as? Int ?? 24))}
+    static func owned(_ url:URL)->Date? {
+        let marker=url.appending(path:".torrentflow-cache")
+        guard url.deletingLastPathComponent().standardizedFileURL.path==root.standardizedFileURL.path,
+              url.lastPathComponent.hasPrefix("TorrentFlow-watch-"),
+              UUID(uuidString:String(url.lastPathComponent.dropFirst("TorrentFlow-watch-".count))) != nil,
+              let dir=try? url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+              dir.isDirectory==true,dir.isSymbolicLink==false,
+              let attrs=try? marker.resourceValues(forKeys:[.contentModificationDateKey,.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              attrs.isRegularFile==true,attrs.isSymbolicLink==false,attrs.fileSize==11,
+              (try? Data(contentsOf:marker))==Data("TorrentFlow".utf8) else{return nil}
+        return attrs.contentModificationDate
+    }
+    static func prepare(_ request:Transfer) throws ->Transfer {
+        var job=request
+        let key=Preferences.profile+"|"+request.source
+        let hash=Array(SHA256.hash(data:Data(key.utf8)).prefix(16))
+        let uuid=hash.withUnsafeBytes{NSUUID(uuidBytes:$0.bindMemory(to:UInt8.self).baseAddress!).uuidString}
+        job.id="watch-"+(Preferences.privateMode ? UUID().uuidString:uuid)
+        let dir=root.appending(path:"TorrentFlow-"+job.id)
         let fm=FileManager.default
+        if let date=owned(dir),Date().timeIntervalSince(date)>=Double(hours)*3600 {try fm.removeItem(at:dir)}
+        if owned(dir)==nil {
+            try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        }
+        mark(dir)
+        job.folder=dir.path
+        return job
+    }
+    static func close(_ job:Transfer,retain:Bool){
+        let dir=root.appending(path:"TorrentFlow-"+job.id)
+        guard dir.path==job.folder,owned(dir) != nil else{return}
+        if retain && !Preferences.privateMode && hours>0 {mark(dir)}
+        else {try? FileManager.default.removeItem(at:dir)}
+    }
+    static func clean(excluding:String?,next:String?=nil){
+        let fm=FileManager.default
+        // FileManager can list /var through its /private/var alias.
+        let protected=Set([excluding,next].compactMap{$0}.map{URL(filePath:$0).lastPathComponent})
         for url in (try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)) ?? [] {
-            let prefix="TorrentFlow-watch-"
-            guard url.path != excluding,url.lastPathComponent.hasPrefix(prefix),
-                  UUID(uuidString:String(url.lastPathComponent.dropFirst(prefix.count))) != nil,
-                  (try? url.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false,
-                  let attrs=try? url.appending(path:".torrentflow-cache").resourceValues(forKeys:[.contentModificationDateKey]),
-                  let date=attrs.contentModificationDate,Date().timeIntervalSince(date)>86400 else{continue}
+            guard !protected.contains(url.lastPathComponent),let date=owned(url),
+                  Date().timeIntervalSince(date)>=Double(hours)*3600 else{continue}
             try? fm.removeItem(at:url)
         }
     }
+
 }
 
 extension Library {
     func monitorPolicy(){
         let vpn=UserDefaults.standard.string(forKey:"vpnID") ?? ""
+        if vpn.isEmpty || vpn != verifiedVPN || Date().timeIntervalSince(lastVPNCheck)>3 {verifiedVPN="";if !tunnel.isEmpty {tunnel=""}}
         if !vpn.isEmpty && !checkingVPN {
             checkingVPN=true
             Task { @MainActor in
-                let connected=await Task.detached{(try? VPNService.list().contains{$0.id==vpn && $0.state=="Connected"})==true}.value
+                let device=await Task.detached{VPNService.connectedInterface(vpn)}.value
                 checkingVPN=false
-                if UserDefaults.standard.string(forKey:"vpnID")==vpn {verifiedVPN=connected ? vpn:""}
+                if UserDefaults.standard.string(forKey:"vpnID")==vpn {
+                    verifiedVPN=device==nil ? "":vpn
+                    if tunnel != device ?? "" {tunnel=device ?? ""}
+                    lastVPNCheck=Date()
+                    enforcePolicy(vpn)
+                }
             }
         }
+        enforcePolicy(vpn)
+    }
+    private func enforcePolicy(_ vpn:String){
         let reason = !vpn.isEmpty && vpn != verifiedVPN ? "VPN disconnected or unverified" :
             (UserDefaults.standard.bool(forKey:"battery") && Preferences.onBattery ? "On battery power":"")
+        bindTransfers(vpn.isEmpty ? "":(tunnel.isEmpty ? "pixelBlocked":tunnel))
         if reason != blocked {
             blocked=reason
             if !reason.isEmpty {

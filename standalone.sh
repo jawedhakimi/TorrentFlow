@@ -8,9 +8,16 @@ fw="$c/Frameworks"
 bin="$c/MacOS/Pixel"
 licenses="$c/Resources/Licenses"
 mkdir -p "$fw" "$licenses" "$c/MacOS"
+args=(--sign -)
+signing="Ad hoc · local preview"
+if [[ -n "${PIXEL_DEVELOPER_ID:-}" ]]; then
+    args=(--sign "$PIXEL_DEVELOPER_ID" --timestamp --options runtime)
+    signing="Developer ID"
+fi
 bash Scripts/prepare-player.sh
 bash Scripts/compile.sh
 cp Sources/Info.plist "$c/"
+plutil -insert PixelSigning -string "$signing" "$c/Info.plist"
 cp Sources/Pixel.icns "$c/Resources/"
 plutil -replace LSMinimumSystemVersion -string 27.0 "$c/Info.plist"
 bash Scripts/prepare-updater.sh
@@ -35,12 +42,17 @@ for file in "$fw"/*.dylib "$bin"; do
             *) echo "Unexpected dependency $dep"; exit 1 ;;
         esac
     done
-    codesign --force --sign - "$file"
+    codesign --force "${args[@]}" "$file"
 done
 bash Scripts/embed-player.sh "$c"
 contents="$c"
 ditto build/vendor/Sparkle.framework "$contents/Frameworks/Sparkle.framework"
 cp build/vendor/LICENSE "$contents/Resources/Licenses/Sparkle.txt"
-codesign --force --sign - "$app"
+bash Scripts/viewer.sh "$c"
+if [[ -n "${PIXEL_DEVELOPER_ID:-}" ]]; then
+    codesign --force "${args[@]}" "$fw/VLCKit.framework"
+    codesign --force "${args[@]}" --preserve-metadata=entitlements "$fw/Sparkle.framework"
+fi
+codesign --force "${args[@]}" "$app"
 codesign --verify --deep --strict "$app"
 ln -sfn /Applications "$stage/Applications"

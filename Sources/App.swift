@@ -46,9 +46,23 @@ struct Dashboard:View {
     @AppStorage("iconRail") private var compact=false
     @AppStorage("destination") var destination = URL.downloadsDirectory.path
     @AppStorage("profile") var profile="Default"
-    let browse = ["Discover","Movies","TV Shows","Trending","Upcoming","Calendar","For You","Watch Later","Collections","History","Downloaded"]
+    @AppStorage("sidebarLayout") private var sidebarData=Data()
+    private var layout:SidebarLayout {SidebarLayout.decode(sidebarData)}
+    private var destinations:[String] {layout.visible(lib.jobs.map(\.tag))}
+    let browse=SidebarLayout.watch
     let browseIcons = ["sparkles.tv","film","tv","chart.line.uptrend.xyaxis","clock","calendar","sparkles","bookmark","heart","clock.arrow.circlepath","externaldrive"]
-    let groups = ["All transfers","Downloads","Seeding","Paused","Scheduled"]
+    let groups=SidebarLayout.library
+    func icon(_ key:String)->String {
+        if let index=browse.firstIndex(of:key){return browseIcons[index]}
+        if let index=groups.firstIndex(of:key){return icons[index]}
+        return "tag"
+    }
+    func chooseFirst(){
+        let first=destinations.first ?? "Discover"
+        section=first
+        query=""
+        selected=lib.jobs.first{matches($0,first)}?.id
+    }
     let icons = ["tray.full","arrow.down.circle","arrow.up.circle","pause.circle","clock"]
     var current:Transfer? {lib.jobs.first{$0.id == selected}}
     func stats(_ j:Transfer)->Stats {lib.snapshots[j.id] ?? Stats()}
@@ -92,9 +106,7 @@ struct Dashboard:View {
             ScrollView {
                 VStack(spacing:6){
                     PixelGlyph("pixelP",size:24).padding(6)
-                    ForEach(browse,id:\.self){name in rail(name,browseIcons[browse.firstIndex(of:name)!])}
-                    Divider()
-                    ForEach(groups,id:\.self){name in rail(name,icons[groups.firstIndex(of:name)!])}
+                    ForEach(destinations,id:\.self){name in rail(name,icon(name))}
                     SettingsLink{PixelGlyph("gear")}.buttonStyle(.plain).help("Settings")
                 }.frame(maxWidth:.infinity)
             }.background(Color(white:0.065)).navigationSplitViewColumnWidth(min:52,ideal:52,max:52)
@@ -107,7 +119,7 @@ struct Dashboard:View {
             PixelGlyph(icon).frame(width:36,height:32)
                 .foregroundStyle(section==name ? Color.black:Color.white)
                 .background(section==name ? Color.white:Color.clear,in:PixelFrame())
-        }.buttonStyle(.plain).help(name).accessibilityLabel(name)
+        }.buttonStyle(.plain).help(SidebarLayout.label(name)).accessibilityLabel(SidebarLayout.label(name))
     }
     var expandedSidebar:some View {
         VStack(spacing: 0) {
@@ -122,14 +134,16 @@ struct Dashboard:View {
             VStack(alignment:.leading,spacing:2){
                 SettingsLink {HStack{PixelGlyph("pixelP",size:23);PixelHeading("Pixel");Spacer();Text(profile).font(.caption).lineLimit(1)}}.buttonStyle(.plain)
                 if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white).font(.caption)}
-                PixelHeading("Watch",unit:1.5).padding(.vertical,7).foregroundStyle(.secondary)
-                ForEach(browse,id:\.self){name in destinationRow(name,browseIcons[browse.firstIndex(of:name)!],name)}
-                PixelHeading("Library",unit:1.5).padding(.bottom,7).foregroundStyle(.secondary).padding(.top,10)
-                ForEach(groups,id:\.self){name in
-                    destinationRow(name,icons[groups.firstIndex(of:name)!],name,lib.jobs.filter{matches($0,name)}.count)
-                }
-                ForEach(Set(lib.jobs.map(\.tag)).sorted().filter{!$0.isEmpty},id:\.self){tag in
-                    destinationRow(tag,"tag","#"+tag)
+                let rows=destinations
+                let grouped=rows == rows.filter{browse.contains($0)}+rows.filter{!browse.contains($0)}
+                ForEach(rows,id:\.self){key in
+                    if grouped && rows.first==key && browse.contains(key) {
+                        PixelHeading("Watch",unit:1.5).padding(.vertical,7).foregroundStyle(.secondary)
+                    }
+                    if grouped && key==rows.first(where:{!browse.contains($0)}) {
+                        PixelHeading("Library",unit:1.5).padding(.vertical,7).foregroundStyle(.secondary)
+                    }
+                    destinationRow(SidebarLayout.label(key),icon(key),key,groups.contains(key) ? lib.jobs.filter{matches($0,key)}.count:nil)
                 }
             }.padding(10)
         }.clipped()
@@ -137,6 +151,7 @@ struct Dashboard:View {
 
     private var transferStatus: some View {
         VStack(alignment:.leading){
+            if layout.showStatus {
             HStack {PixelHeading("Transfer",unit:1.5);Spacer();Text("60s").font(.caption).foregroundStyle(.secondary)}
             Canvas { context,size in
                 let peak = Double(max(1,lib.history.max() ?? 1))
@@ -148,7 +163,11 @@ struct Dashboard:View {
                 context.stroke(line,with:.color(.white),lineWidth:2)
             }.frame(height:36)
             Text("↓ "+bytes(lib.total("down"))+"/s").foregroundStyle(.white)
-            Text("↑ "+bytes(lib.total("up"))+"/s").foregroundStyle(.white)
+            Text("↑ "+bytes(lib.total("up"))+"/s"+(lib.uploadCount>0 ? " · \(lib.uploadCount) active":"")).foregroundStyle(.white)
+            }
+            if let next=lib.upcoming,let stats=lib.snapshots[next.id] {
+                Text("Next episode · "+stats.progress.formatted(.percent.precision(.fractionLength(0)))).font(.caption).help(stats.name)
+            }
             if let stream=lib.stream {
                 Text(stream.displayName ?? "Streaming").lineLimit(1)
                 Text(lib.streamingStatus).font(.caption)
@@ -274,9 +293,12 @@ struct Dashboard:View {
         .onChange(of:lib.snapshots[selected ?? ""]?.complete){_,done in
             if done==true && section==groups[1] && visible.isEmpty {section=groups[0]}
         }
-        .onAppear{_=Releases.shared}
+        .onAppear{_=Releases.shared;chooseFirst()}
+        .onChange(of:destinations){_,items in
+            if !items.contains(section ?? "") {chooseFirst()}
+        }
         .onChange(of:profile){_,_ in
-            section="Discover";query=""
+            chooseFirst()
         }
         .onOpenURL{url in add(url.isFileURL ? url.path : url.absoluteString)}
         .sheet(item:$draft){j in

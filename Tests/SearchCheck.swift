@@ -37,6 +37,33 @@ private final class Fixture:URLProtocol {
         let second="https://second.invalid/manifest.json"
         let down="https://down.invalid/manifest.json"
         precondition(Catalog.providers(primary,primary+"\n"+second)==[primary,second])
+        var first="",others=""
+        precondition(Catalog.standard.isEmpty)
+        let json=#"{"name":"Sample","resources":[{"name":"stream","types":["movie"],"idPrefixes":["tt"]}]}"#
+        let page=#"<a href="/addons/sample">Torrent search</a><a href="/addons/other">Metadata</a>"#
+        precondition(SourceDiscovery.slugs(page,category:false)==["sample"])
+        precondition(SourceDiscovery.slugs(page,category:true)==["sample","other"])
+        let payload="{\"manifest\":"+json+",\"manifestUrl\":\""+primary+"\"}"
+        let encoded=try JSONSerialization.data(withJSONObject:[1,payload])
+        let detail="<script>self.__next_f.push("+String(decoding:encoded,as:UTF8.self)+")</script>"
+        precondition(SourceDiscovery.listing(detail)?.id==primary)
+        precondition(SourceDiscovery.listing("invalid")==nil)
+        for url in ["https://127.0.0.1/manifest.json","https://localhost/manifest.json","https://example.net:8484/manifest.json","https://host.local/manifest.json"] {
+            precondition(!SourceDiscovery.eligible(url))
+        }
+        let unreachable=SourceDiscovery.Match(id:"https://localhost/manifest.json",name:"Test",movies:true,series:false)
+        let verified=await SourceDiscovery.verify(unreachable)
+        precondition(!verified && first.isEmpty && others.isEmpty)
+        let match=SourceDiscovery.parse(Data(json.utf8),from:primary)
+        precondition(match?.movies==true && match?.series==false)
+        let simple=#"{"name":"Simple","resources":["stream"],"types":["series"]}"#
+        precondition(SourceDiscovery.parse(Data(simple.utf8),from:second)?.series==true)
+        for invalid in [json.replacingOccurrences(of:"stream",with:"catalog"),json.replacingOccurrences(of:"tt",with:"tmdb:"),String(simple.dropLast())+#", "behaviorHints":{"configurationRequired":true}}"#] {
+            precondition(SourceDiscovery.parse(Data(invalid.utf8),from:primary)==nil)
+        }
+        for link in [primary,primary,second,second]{SourceDiscovery.add(link,primary:&first,extra:&others)}
+        precondition(first==primary && others==second)
+        print("Source discovery, opt-in and duplicate checks passed")
         let old=UserDefaults.standard.object(forKey:"extraManifests")
         defer {UserDefaults.standard.set(old,forKey:"extraManifests");URLProtocol.unregisterClass(Fixture.self)}
         URLProtocol.registerClass(Fixture.self)

@@ -265,7 +265,7 @@ final class MoviePlayer: NSViewController {
         panel.canChooseFiles=false
         panel.canCreateDirectories=true
         panel.prompt="Download here"
-        panel.message="Keep the buffered video and download the remaining pieces. The saved transfer will continue seeding."
+        panel.message="Keep the buffered video and download the remaining pieces. The seeding limit in Security applies."
         panel.directoryURL=URL(filePath:UserDefaults.standard.string(forKey:"destination") ?? URL.downloadsDirectory.path)
         panel.beginSheetModal(for:window){[weak self] result in
             guard let self,result == .OK,let url=panel.url else{return}
@@ -480,6 +480,8 @@ fileprivate final class Controls: ObservableObject {
     @Published var chapterName=""
     @Published var nextTitle:String?
     @Published var countdown=0
+    @Published var episodic=false
+    @Published var lookingAhead=false
     @Published var message="Preparing video…"
     @Published var retry=false
     @Published var stats=Stats()
@@ -619,11 +621,19 @@ fileprivate struct PlayerOverlay:View {
             Text(model.duration>0 ? time(model.duration):"--:--:--")
         }.monospacedDigit().font(.system(size:14)).foregroundStyle(.white.opacity(0.86))
     }
+    @ViewBuilder private var nextButton:some View {
+        if model.episodic {
+            icon(model.lookingAhead ? "hourglass":"forward.end.fill","Next episode · Mark current episode watched"){
+                model.owner?.skipEpisode()
+            }.disabled(model.lookingAhead)
+        }
+    }
     private var buttons:some View {
         HStack(spacing:6){
             icon(model.playing ? "pause.fill":"play.fill",model.playing ? "Pause (Space)":"Play (Space)"){model.owner?.toggle()}
             icon("gobackward.10","Back 10 seconds (←)"){model.owner?.back()}
             icon("goforward.10","Forward 10 seconds (→)"){model.owner?.forward()}
+            nextButton
             icon(model.muted || model.volume==0 ? "speaker.slash.fill":"speaker.wave.2.fill",model.muted ? "Unmute (M)":"Mute (M)"){model.owner?.mute()}
             slider(model.muted ? 0:model.volume,volume:true).frame(width:68).padding(.horizontal,6)
             Spacer(minLength:8)
@@ -859,6 +869,7 @@ fileprivate struct PlayerOverlay:View {
                         icon(model.playing ? "pause.fill":"play.fill","Play / pause"){model.owner?.toggle()}
                         icon("gobackward.10","Back 10 seconds"){model.owner?.back()}
                         icon("goforward.10","Forward 10 seconds"){model.owner?.forward()}
+                        nextButton
                         Spacer()
                         Button("Restore"){model.owner?.miniPlayer()}
                     }
@@ -1020,6 +1031,17 @@ extension MoviePlayer {
 fileprivate struct EpisodeBrowser:View {
     @ObservedObject var model:Controls
     @StateObject private var catalog=SeriesBrowser()
+    @ObservedObject private var history=ViewingHistory.shared
+    @ObservedObject private var shelf=Shelf.shared
+    private func progress(_ row:EpisodeRow?,_ episode:Episode?)->WatchProgress? {
+        if let film=model.film,let id=episode?.id ?? row?.episodeID {
+            let key=film.id+":"+id
+            return history.status(key,watched:shelf.data.episodes.contains(key))
+        }
+        guard let row,let stats=model.owner?.library?.snapshots[row.job.id],let index=stats.media[row.path]?.first else{return nil}
+        let point=WatchPoint(job:row.job,stats:stats,path:row.path,index:index,temporary:false)
+        return history.status(point.historyKey)
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:9){
             if let film=model.film {
@@ -1105,6 +1127,7 @@ fileprivate struct EpisodeBrowser:View {
     }
     private func entry(_ row:EpisodeRow?,_ episode:Episode?)->some View {
         let active=row?.active==true
+        let saved=progress(row,episode)
         return Button{
             if let row {model.owner?.playRow(row)}
             else {catalog.fetching=true;catalog.options=[];catalog.choice=episode}
@@ -1112,10 +1135,14 @@ fileprivate struct EpisodeBrowser:View {
             HStack{
                 AsyncImage(url:URL(string:episode?.thumbnail ?? model.film?.background ?? "")){img in img.resizable().scaledToFill()}placeholder:{Color.white.opacity(0.07)}
                     .frame(width:88,height:50).clipped().overlay(alignment:.bottomLeading){
-                        if active {ProgressView(value:model.position).tint(highlightInk).padding(5)}
+                        if active || saved != nil {
+                            ProgressView(value:active ? model.position : saved?.fraction ?? 0).tint(highlightInk).padding(5)
+                        }
                     }.clipShape(PixelFrame())
                 VStack(alignment:.leading){
                     Text(episode?.label ?? row?.title ?? "").lineLimit(2).truncationMode(.middle)
+                    if active {Text(String(Int(model.position*100))+"% · Playing").font(.caption.bold())}
+                    else if let saved {Text(saved.label).font(.caption.bold())}
                     if let date=episode?.released {Text(String(date.prefix(10))).font(.caption).foregroundStyle(.secondary)}
                 }
                 Spacer()
@@ -1138,10 +1165,11 @@ extension MoviePlayer {
     func configureHistory(_ point:WatchPoint,history:ViewingHistory = .shared) {
         self.history=history
         currentPoint=point
+        controls.episodic=point.episode != nil && point.film?.type != "movie"
         if Preferences.privateMode {return}
         resumeSeconds=history.items.first{$0.id==point.id}?.seconds ?? 0
-        if resumeSeconds==0,let film=point.film,film.type=="series",let ep=point.episode {
-            resumeSeconds=history.items.first{$0.film?.id==film.id && $0.episode==ep}?.seconds ?? 0
+        if resumeSeconds==0 {
+            resumeSeconds=history.items.first{$0.historyKey==point.historyKey}?.seconds ?? 0
         }
     }
 
@@ -1169,13 +1197,8 @@ extension MoviePlayer {
         if engine.state == .error {lastPlayed=0;return}
         let ended=engine.state == .ended || (engine.state == .stopped && lastPlayed>0 && controls.stats.error.isEmpty)
         if ended {
-            controls.party.leave()
-            preloading?.cancel()
-            if let film=point.film {Shelf.shared.viewed(film,episode:point.episode)}
-            finished=true
-            if !Preferences.privateMode {history?.remove(point.id)}
-            controls.panel=nil
-            restoreCursor()
+            cancelNext()
+            markFinished(point)
             guard point.film?.type != "movie",let episode=point.episode else{return}
             if let prepared {beginCountdown(prepared);return}
             presentEpisodes()
@@ -1191,6 +1214,45 @@ extension MoviePlayer {
         }
     }
 
+    private func markFinished(_ point:WatchPoint){
+        finished=true
+        controls.party.leave()
+        preloading?.cancel()
+        if let film=point.film {Shelf.shared.viewed(film,episode:point.episode)}
+        history?.complete(point,duration:controls.duration)
+        library?.finishedCache(transferID)
+        controls.panel=nil
+        restoreCursor()
+    }
+
+    func skipEpisode(){
+        guard let point=currentPoint,let episode=point.episode,controls.episodic,!controls.lookingAhead else{return}
+        if nextVideo != nil {playNext();return}
+        cancelNext()
+        presentEpisodes()
+        let rows=controls.rows.filter{!$0.active && $0.available}
+        controls.lookingAhead=true
+        let cached=prepared
+        nextTask=Task { @MainActor [weak self] in
+            var choice=cached
+            if choice==nil {choice=await MoviePlayer.nextEpisode(point,episode,rows,manual:true)}
+            guard !Task.isCancelled,let self else{return}
+            self.controls.lookingAhead=false
+            guard let choice else{
+                self.controls.show(.episodes)
+                self.controls.notice="No playable next episode found."
+                self.controls.hidden=false
+                return
+            }
+            if !self.finished {
+                if self.engine.isPlaying {self.engine.pause()}
+                self.markFinished(point)
+            }
+            self.nextVideo=choice
+            self.playNext()
+        }
+    }
+
     fileprivate enum NextVideo {
         case local(EpisodeRow)
         case stream(Transfer,[Alternate])
@@ -1202,7 +1264,7 @@ extension MoviePlayer {
         }
     }
 
-    @MainActor private static func nextEpisode(_ point:WatchPoint,_ episode:String,_ rows:[EpisodeRow]) async ->NextVideo? {
+    @MainActor private static func nextEpisode(_ point:WatchPoint,_ episode:String,_ rows:[EpisodeRow],manual:Bool=false) async ->NextVideo? {
         let parts=episode.split(separator:":").compactMap{Int($0)}
         guard parts.count==2,parts[0]>0 else{return nil}
         let following="\(parts[0]):\(parts[1]+1)"
@@ -1213,8 +1275,8 @@ extension MoviePlayer {
         guard let current=ordered.firstIndex(where:{$0.id==episode}),current+1<ordered.count else{return nil}
         let next=ordered[current+1]
         if let row=rows.first(where:{$0.episodeID==next.id}) {return .local(row)}
-        // A saved download must not silently start a new peer-to-peer stream.
-        guard point.magnet != nil else{return nil}
+        guard (Shelf.date(next.released) ?? .distantPast)<=Date(),
+              manual || point.magnet != nil || Preferences.prefetch else{return nil}
         let manifest=UserDefaults.standard.string(forKey:"manifest2") ?? Catalog.standard
         guard let sources=try? await Catalog.releases(manifest,"series",film.id+":"+next.id),!Task.isCancelled else{return nil}
         guard let release=sources.first(where:{ source in
@@ -1250,6 +1312,7 @@ extension MoviePlayer {
     func cancelNext(){
         nextTask?.cancel()
         nextTask=nil
+        controls.lookingAhead=false
         nextVideo=nil
         controls.nextTitle=nil
         controls.countdown=0
@@ -1327,7 +1390,8 @@ extension MoviePlayer {
                 }
             }
         }
-        if Preferences.prefetch,preloading==nil,c.duration>0,c.duration-c.elapsed<=90,
+        library?.beginCache(transferID,index:fileIndex)
+        if Preferences.prefetch,preloading==nil,
            let point=currentPoint,let episode=point.episode,point.film?.type != "movie" {
             presentEpisodes()
             let rows=c.rows.filter{!$0.active && $0.available}
@@ -1335,8 +1399,15 @@ extension MoviePlayer {
                 let choice=await MoviePlayer.nextEpisode(point,episode,rows)
                 guard !Task.isCancelled else{return}
                 self?.prepared=choice
+                if case .stream(let request,_)=choice,let self {
+                    self.library?.prepareNext(request,from:self.transferID)
+                }
                 if case .local(let row)=choice,let stats=self?.library?.snapshots[row.job.id],let index=stats.media[row.path]?.first {
-                    _=videoChunk(row.job.id,Int32(index),0,1)
+                    if let self,row.job.id==self.transferID {
+                        var request=row.job
+                        request.fileIndex=index
+                        self.library?.prepareNext(request,from:self.transferID)
+                    }
                 }
             }
         }

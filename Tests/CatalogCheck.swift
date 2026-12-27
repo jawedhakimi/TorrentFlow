@@ -26,7 +26,7 @@ import Foundation
     precondition(full.trailer != nil)
     print("Trailer",full.trailer!)
     let sources=try await Catalog.releases(Catalog.standard,"movie","tt0013442")
-    precondition(!episodes.isEmpty && !sources.isEmpty)
+    precondition(!episodes.isEmpty && sources.isEmpty)
     print(episodes.count,sources.count)
  }
 }

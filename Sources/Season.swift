@@ -60,7 +60,7 @@ struct SeasonPanel:View {
                 Text(folder).lineLimit(1).truncationMode(.middle)
                 Button("Change folder…"){if let path=choose(true){folder=path}}
             }
-            Text("Only selected files will be saved. Episodes sharing a torrent are grouped. Downloads continue seeding until paused.").font(.caption)
+            Text("Only selected files will be saved. Episodes sharing a torrent are grouped. The seeding limit in Security applies.").font(.caption)
             HStack{
                 Button("Cancel"){dismiss()}
                 Spacer()

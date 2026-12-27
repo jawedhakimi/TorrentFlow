@@ -37,6 +37,7 @@ struct Film: Codable, Identifiable, Equatable {
 struct Episode: Decodable, Identifiable {
     let season, number: Int
     let name:String?
+    var overview,description:String?
     var thumbnail:String?
     var released:String?
     var id:String { "\(season):\(number)" }
@@ -85,7 +86,7 @@ struct Release: Decodable {
 }
 enum Catalog {
     static let base="https://v3-cinemeta.strem.io"
-    static let standard="https://torrentio.strem.fun/manifest.json"
+    static let standard=""
     static func fetch<T:Decodable>(_ path:String,as type:T.Type) async throws ->T {
         guard let url=URL(string:path),url.scheme=="https" else{throw URLError(.badURL)}
         let (data,response)=try await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:22))
@@ -181,6 +182,7 @@ enum Catalog {
         return films
     }
     static func details(_ film:Film) async throws ->Film {
+        if film.id.hasPrefix("ia-"){return film}
         struct Item:Decodable {let meta:Film}
         return try await fetch(base+"/meta/"+film.type+"/"+film.id+".json",as:Item.self).meta
     }
@@ -220,7 +222,7 @@ enum Catalog {
     static func releases(_ manifest:String,_ type:String,_ id:String) async throws ->[Release] {
         struct Result:Decodable {let streams:[Release]}
         let sources=providers(manifest,UserDefaults.standard.string(forKey:"extraManifests") ?? "")
-        guard !sources.isEmpty else{throw URLError(.badURL)}
+        guard !sources.isEmpty else{return []}
         return try await withThrowingTaskGroup(of:[Release]?.self){group in
             for source in sources {
                 group.addTask {
@@ -343,5 +345,236 @@ enum CatalogOrder:String,CaseIterable {
             default:return false
             }
         }.map{$0.0}
+    }
+}
+
+
+enum OpenLibrary {
+    // Official Blender Foundation films listed in WebTorrent's free torrent directory.
+    static let shorts:[(id:String,title:String,year:String,slug:String,hash:String)] = [
+        ("tt1254207","Big Buck Bunny","2008","big-buck-bunny","dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
+        ("tt1727587","Sintel","2010","sintel","08ada5a7a6183aae1e09d831df6748d566095a10"),
+        ("tt2285752","Tears of Steel","2012","tears-of-steel","209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
+        ("tt4957236","Cosmos Laundromat","2015","cosmos-laundromat","c9e15763f722f23e98a29decdfae341b98d53056")
+    ]
+    static func local(_ term:String)->[Film] {
+        shorts.filter{term.isEmpty || $0.title.localizedCaseInsensitiveContains(term)}.map{
+            Film(id:$0.id,name:$0.title,type:"movie",poster:"https://images.metahub.space/poster/medium/"+$0.id+"/img",background:nil,description:"Blender Foundation open movie · WebTorrent",releaseInfo:$0.year,imdbRating:nil,genres:nil)
+        }
+    }
+    static let licenses=["http://creativecommons.org/licenses/publicdomain/","https://creativecommons.org/publicdomain/mark/1.0/","https://creativecommons.org/publicdomain/zero/1.0/"]
+    static func archive(_ term:String,series:Bool,page:Int=1) async throws ->[Film] {
+        struct Item:Decodable {
+            let identifier,title,licenseurl:String?
+            let year:Int?
+            enum CodingKeys:String,CodingKey {case identifier,title,licenseurl,year}
+            init(from decoder:Decoder)throws {
+                let box=try decoder.container(keyedBy:CodingKeys.self)
+                identifier=try? box.decode(String.self,forKey:.identifier)
+                title=try? box.decode(String.self,forKey:.title)
+                licenseurl=try? box.decode(String.self,forKey:.licenseurl)
+                year=try? box.decode(Int.self,forKey:.year)
+            }
+        }
+        struct Response:Decodable {struct Items:Decodable {let docs:[Item]};let response:Items}
+        let collection=series ? "classic_tv":"feature_films"
+        let words=term.split{!$0.isLetter && !$0.isNumber}.prefix(12)
+        guard term.isEmpty || !words.isEmpty else{return []}
+        let title=words.map{" AND title:\""+$0+"\""}.joined()
+        let rights=licenses.map{"licenseurl:\""+$0+"\""}.joined(separator:" OR ")
+        let query="collection:"+collection+" AND mediatype:movies AND ("+rights+")"+title
+        var url=URLComponents(string:"https://archive.org/advancedsearch.php")!
+        url.queryItems=["q":query,"fl":"identifier,title,year,licenseurl","rows":"30","page":String(page),"sort":"downloads desc","output":"json"].map{URLQueryItem(name:$0.key,value:$0.value)}
+        let response=try await Catalog.fetch(url.url!.absoluteString,as:Response.self)
+        return response.response.docs.compactMap{doc in
+            guard let key=doc.identifier,key.range(of:"^[A-Za-z0-9_][A-Za-z0-9._-]{0,150}$",options:.regularExpression) != nil,
+                  let name=doc.title,licenses.contains(doc.licenseurl ?? "") else{return nil}
+            return Film(id:"ia-"+key,name:name,type:series ? "episode":"movie",poster:"https://archive.org/services/img/"+key,
+                        background:nil,description:"Internet Archive · "+(series ? "Classic TV":"Feature films")+". The uploader marked this item as public domain or CC0. Check the original listing and rights in your country before sharing.",
+                        releaseInfo:doc.year.map(String.init),imdbRating:nil,genres:nil)
+        }
+    }
+}
+
+// Discovery candidates are separate from active providers. Only a user action
+// in Settings can copy a result into the playback configuration.
+enum SourceDiscovery {
+    struct Match:Identifiable,Sendable {
+        let id,name:String
+        let movies,series:Bool
+        var coverage:String {movies && series ? "Movies and TV shows" : movies ? "Movies":"TV shows"}
+    }
+    private struct Resource:Decodable {
+        let name:String
+        let types,idPrefixes:[String]?
+        enum CodingKeys:String,CodingKey {case name,types,idPrefixes}
+        init(from decoder:Decoder)throws {
+            if let value=try? decoder.singleValueContainer().decode(String.self) {
+                name=value;types=nil;idPrefixes=nil
+            }else{
+                let fields=try decoder.container(keyedBy:CodingKeys.self)
+                name=try fields.decode(String.self,forKey:.name)
+                types=try fields.decodeIfPresent([String].self,forKey:.types)
+                idPrefixes=try fields.decodeIfPresent([String].self,forKey:.idPrefixes)
+            }
+        }
+    }
+    private struct Manifest:Decodable {
+        struct Hints:Decodable {let configurationRequired,adult:Bool?}
+        let name:String
+        let resources:[Resource]
+        let types,idPrefixes:[String]?
+        let behaviorHints:Hints?
+    }
+    static func parse(_ data:Data,from link:String)->Match? {
+        guard Catalog.validManifest(link),let manifest=try? JSONDecoder().decode(Manifest.self,from:data),
+              manifest.behaviorHints?.configurationRequired != true,manifest.behaviorHints?.adult != true else{return nil}
+        let streams=manifest.resources.filter{r in
+            let prefixes=r.idPrefixes ?? manifest.idPrefixes
+            return r.name=="stream" && (prefixes==nil || prefixes?.contains("tt")==true)
+        }
+        let types=Set(streams.flatMap{$0.types ?? manifest.types ?? []})
+        let name=manifest.name.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !name.isEmpty,types.contains("movie") || types.contains("series") else{return nil}
+        return Match(id:link,name:String(name.prefix(80)),movies:types.contains("movie"),series:types.contains("series"))
+    }
+    static func add(_ link:String,primary:inout String,extra:inout String) {
+        guard Catalog.validManifest(link),!Catalog.providers(primary,extra).contains(link) else{return}
+        if primary.isEmpty {primary=link}
+        else {extra=extra.isEmpty ? link : extra+"\n"+link}
+    }
+    private static let directory="https://stremio-addons.net"
+    private static let official="https://raw.githubusercontent.com/Stremio/stremio-official-addons/master/index.json"
+
+    // Restrict directory imports to public HTTPS DNS names and standard ports.
+    static func eligible(_ link:String)->Bool {
+        guard Catalog.validManifest(link),let url=URLComponents(string:link),let host=url.host?.lowercased(),
+              url.port==nil || url.port==443,link.count<=512,
+              host.range(of:#"^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$"#,options:.regularExpression) != nil,
+              ![".local",".internal",".localhost",".lan",".home",".arpa"].contains(where:{host.hasSuffix($0)}) else{return false}
+        return true
+    }
+    static func slugs(_ html:String,category:Bool)->[String] {
+        let marker="href=\"/addons/"
+        return html.components(separatedBy:marker).dropFirst().compactMap{section in
+            guard let end=section.firstIndex(of:"\"") else{return nil}
+            let slug=String(section[..<end])
+            guard slug.range(of:"^[a-z0-9-]{1,100}$",options:.regularExpression) != nil else{return nil}
+            let card=section.components(separatedBy:"</a>").first ?? ""
+            return category || card.range(of:"torrent|p2p|peer-to-peer",options:[.regularExpression,.caseInsensitive]) != nil ? slug:nil
+        }
+    }
+
+    // Decode the directory's serialized page data as JSON. Never execute scripts.
+    static func listing(_ html:String)->Match? {
+        var payload=""
+        for chunk in html.components(separatedBy:"self.__next_f.push(").dropFirst() {
+            guard let end=chunk.range(of:")</script>"),
+                  let array=try? JSONSerialization.jsonObject(with:Data(chunk[..<end.lowerBound].utf8)) as? [Any],
+                  array.count==2,array.first as? Int==1,let text=array.last as? String else{continue}
+            payload+=text
+        }
+        guard let linkStart=payload.range(of:"\"manifestUrl\":\"")?.upperBound,
+              let end=payload[linkStart...].firstIndex(of:"\""),
+              let start=payload.range(of:"\"manifest\":{")?.upperBound else{return nil}
+        let link=String(payload[linkStart..<end])
+        guard eligible(link) else{return nil}
+        var depth=1,quoted=false,escaped=false
+        for index in payload[start...].indices {
+            let char=payload[index]
+            if escaped {escaped=false;continue}
+            if quoted && char=="\\" {escaped=true;continue}
+            if char=="\"" {quoted.toggle();continue}
+            if quoted {continue}
+            if char=="{" {depth+=1}
+            if char=="}" {depth-=1}
+            if depth==0 {return parse(Data(("{"+payload[start...index]).utf8),from:link)}
+        }
+        return nil
+    }
+    static func officialMatches(_ data:Data)->[Match] {
+        guard let items=try? JSONSerialization.jsonObject(with:data) as? [[String:Any]] else{return []}
+        return items.compactMap{entry in
+            guard let link=entry["transportUrl"] as? String,eligible(link),
+                  let manifest=entry["manifest"] as? [String:Any],
+                  let summary=manifest["description"] as? String,summary.localizedCaseInsensitiveContains("torrent"),
+                  let bytes=try? JSONSerialization.data(withJSONObject:manifest) else{return nil}
+            return parse(bytes,from:link)
+        }
+    }
+    private static func read(_ link:String,_ session:URLSession) async ->Data? {
+        guard !Task.isCancelled,let url=URL(string:link),
+              let (data,response)=try? await session.data(for:URLRequest(url:url,timeoutInterval:10)),
+              (response as? HTTPURLResponse)?.statusCode==200,response.url?.scheme=="https",
+              response.url?.host==url.host,data.count<=2_000_000 else{return nil}
+        return data
+    }
+    private static func readManifest(_ link:String,_ session:URLSession) async ->Data? {
+        let limit=524288
+        guard !Task.isCancelled,let url=URL(string:link),
+              let (bytes,response)=try? await session.bytes(for:URLRequest(url:url,timeoutInterval:10)),
+              (response as? HTTPURLResponse)?.statusCode==200,response.url?.scheme=="https",
+              response.url?.host==url.host,response.expectedContentLength<=limit else{return nil}
+        do {
+            var data=Data()
+            for try await byte in bytes {
+                guard data.count<limit else{return nil}
+                data.append(byte)
+            }
+            return data
+        }catch{return nil}
+    }
+    static func verify(_ match:Match) async ->Bool {
+        let session=URLSession(configuration:.ephemeral)
+        defer {session.invalidateAndCancel()}
+        guard eligible(match.id),let data=await readManifest(match.id,session) else{return false}
+        return parse(data,from:match.id) != nil
+    }
+    static func search(progress:@MainActor @Sendable ([Match])->Void = {_ in}) async ->[Match] {
+        let config=URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost=4
+        config.timeoutIntervalForResource=15
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session=URLSession(configuration:config)
+        defer {session.invalidateAndCancel()}
+        async let officialData=read(official,session)
+        async let popular=read(directory+"/addons?categories=torrents&sort=popular",session)
+        async let newest=read(directory+"/addons?categories=torrents&sort=new",session)
+        async let home=read(directory+"/",session)
+        let pages=await [popular,newest,home]
+        var seen=Set<String>()
+        var keys=[String]()
+        for (index,page) in pages.enumerated(){
+            guard let page else{continue}
+            for slug in slugs(String(decoding:page,as:UTF8.self),category:index<2) where seen.insert(slug).inserted {
+                keys.append(slug)
+            }
+        }
+        var results=await officialData.map(officialMatches) ?? []
+        var unique=Set(results.map(\.id))
+        await progress(results)
+        await withTaskGroup(of:Match?.self){group in
+            for slug in keys.prefix(40) {
+                group.addTask {
+                    guard let page=await read(directory+"/addons/"+slug,session) else{return nil}
+                    return listing(String(decoding:page,as:UTF8.self))
+                }
+            }
+            for await match in group {
+                if let match,unique.insert(match.id).inserted {
+                    results.append(match)
+                    await progress(results)
+                }
+            }
+        }
+        return results
+    }
+}
+
+extension Episode {
+    static func browseOrder(_ rows:[Episode])->[Episode] {
+        var seen=Set<String>()
+        return rows.filter{$0.season>=0 && $0.number>=0 && seen.insert($0.id).inserted}
+            .sorted{($0.season==0 ? Int.max:$0.season,$0.number)<($1.season==0 ? Int.max:$1.season,$1.number)}
     }
 }
