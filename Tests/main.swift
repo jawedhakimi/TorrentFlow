@@ -3,6 +3,7 @@ bandwidth(0,0)
 let magnet = CommandLine.arguments[1]
 let dest=FileManager.default.currentDirectoryPath+"/out"
 func check(_ s:String){if !s.isEmpty {print(s);exit(1)}}
+assert(startTask("bad","bad.torrent",dest,"bad.resume",false,-1).contains("Blocked"))
 check(startPack("1",magnet,dest,"resume",true,[1,2],false))
 assert(!startTask("2","test.torrent",dest,"other",true,-1).isEmpty)
 controlTask("1",false,0,0,true)

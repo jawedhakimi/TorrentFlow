@@ -332,6 +332,8 @@ struct LibraryActions:View {
     var body:some View {
         Button(shelf.seen(film) ? "Mark unwatched":"Mark watched"){
             if shelf.seen(film){
+                ViewingHistory.shared.unmark(film)
+                shelf.data.lastEpisode?[film.id]=nil
                 shelf.data.watched.removeAll{$0.id==film.id}
                 shelf.data.episodes=shelf.data.episodes.filter{!$0.hasPrefix(film.id+":")}
             }else{shelf.viewed(film)}
@@ -416,5 +418,47 @@ struct CreditPage:View {
             }
             working=false
         }
+    }
+}
+
+extension OpenLibrary {
+    static func releases(_ film:Film) async throws ->[Release] {
+        let path:String,provider:String
+        let short=shorts.first{$0.id==film.id}
+        if let short {
+            provider="WebTorrent"
+            path="https://webtorrent.io/torrents/"+short.slug+".torrent"
+        } else {
+            guard film.id.range(of:"^ia-[A-Za-z0-9_][A-Za-z0-9._-]{0,150}$",options:.regularExpression) != nil else{return []}
+            let key=String(film.id.dropFirst(3))
+            provider="Internet Archive"
+            path="https://archive.org/download/"+key+"/"+key+"_archive.torrent"
+        }
+        let request=URLRequest(url:URL(string:path)!,timeoutInterval:15)
+        let (bytes,response)=try await URLSession.shared.bytes(for:request)
+        guard (response as? HTTPURLResponse)?.statusCode==200,response.url?.scheme=="https" else{throw URLError(.badServerResponse)}
+        var data=Data()
+        for try await byte in bytes {
+            guard data.count<4*1024*1024 else{throw URLError(.dataLengthExceedsMaximum)}
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        let temp=storage.appending(path:UUID().uuidString+".metadata")
+        try data.write(to:temp,options:.atomic)
+        defer {try? FileManager.default.removeItem(at:temp)}
+        let metadata=inspectMediaTorrent(temp.path)
+        guard let hash=metadata["hash"] as? String,short==nil || short?.hash==hash,
+              let files=metadata["files"] as? [[String:Any]] else{throw URLError(.cannotDecodeContentData)}
+        let cache=storage.appending(path:hash+".torrent")
+        let rows=files.compactMap{file -> Release? in
+            guard let name=file["name"] as? String,Stats.video(name),let index=file["index"] as? Int,
+                  let size=file["bytes"] as? Int,size>0 else{return nil}
+            var result=Release(name:provider+"\n"+URL(filePath:name).pathExtension.uppercased(),title:name,infoHash:hash,fileIdx:index)
+            result.provider=provider
+            result.behaviorHints=Release.Hints(videoSize:Double(size))
+            return result
+        }
+        if !rows.isEmpty {try data.write(to:cache,options:.atomic)}
+        return rows
     }
 }

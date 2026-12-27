@@ -51,7 +51,7 @@ struct Editor:View {
                 Text("Keep Pixel running for scheduled starts.").font(.caption)
             }
             Rates(down:$job.down,up:$job.up)
-            Text("Active transfers share data with peers and continue seeding after completion.").font(.callout).foregroundStyle(.secondary)
+            Text("Active transfers share data with peers and follow the seeding limit in Security.").font(.callout).foregroundStyle(.secondary)
             HStack{
                 Spacer()
                 Button("Cancel"){dismiss()}.keyboardShortcut(.cancelAction)

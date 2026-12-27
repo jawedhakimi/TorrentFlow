@@ -27,6 +27,13 @@ with tempfile.TemporaryDirectory() as d:
  if continuing:
   files=h.torrent_file().files()
   args.append(str(next(i for i in range(files.num_files()) if 'S01E02' in files.file_path(i))))
+  pathlib.Path('next.mp4').write_bytes(pathlib.Path("pack/show.S01E02.mp4").read_bytes())
+  next_files=lt.file_storage()
+  lt.add_files(next_files,'next.mp4')
+  next_torrent=lt.create_torrent(next_files)
+  lt.set_piece_hashes(next_torrent,'.')
+  next_seed=ses.add_torrent(dict(ti=lt.torrent_info(next_torrent.generate()),save_path=d))
+  args.append(lt.make_magnet_uri(next_seed))
  subprocess.run(args,check=True)
  if os.environ.get('FLOW_KEEP_TEST'):
   assert src.read_bytes()==pathlib.Path('out/pack/'+src.name).read_bytes()

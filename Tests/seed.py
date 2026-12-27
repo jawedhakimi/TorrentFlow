@@ -14,6 +14,12 @@ with tempfile.TemporaryDirectory() as d:
  t=lt.create_torrent(fs)
  lt.set_piece_hashes(t,'.')
  pathlib.Path('test.torrent').write_bytes(lt.bencode(t.generate()))
+ pathlib.Path('film.MP4.EXE').write_bytes(b'test fixture')
+ blocked=lt.file_storage()
+ lt.add_files(blocked,'film.MP4.EXE')
+ bad=lt.create_torrent(blocked)
+ lt.set_piece_hashes(bad,'.')
+ pathlib.Path('bad.torrent').write_bytes(lt.bencode(bad.generate()))
  ses=lt.session(dict(listen_interfaces='127.0.0.1:48976',enable_dht=False,enable_lsd=False,enable_upnp=False,enable_natpmp=False))
  h=ses.add_torrent(dict(ti=lt.torrent_info('test.torrent'),save_path=d))
  for i in range(50):

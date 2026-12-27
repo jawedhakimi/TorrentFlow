@@ -15,6 +15,19 @@ struct VPNService:Identifiable {
         if p.terminationStatus != 0 {throw NSError(domain:"VPN",code:1,userInfo:[NSLocalizedDescriptionKey:text.isEmpty ? "Use VPN Settings to manage this profile." : text])}
         return text
     }
+    static func interfaceName(_ status:String)->String? {
+        guard status.components(separatedBy:.newlines).first=="Connected" else{return nil}
+        for line in status.components(separatedBy:.newlines){
+            let parts=line.components(separatedBy:":").map{$0.trimmingCharacters(in:.whitespaces)}
+            if parts.count==2,parts[0]=="InterfaceName",parts[1].range(of:"^(utun|ppp|ipsec)[0-9]+$",options:.regularExpression) != nil {return parts[1]}
+        }
+        return nil
+    }
+    static func connectedInterface(_ vpn:String)->String? {
+        guard UUID(uuidString:vpn) != nil,let status=try? run(["status",vpn]),
+              let device=interfaceName(status),if_nametoindex(device)>0 else{return nil}
+        return device
+    }
     static func list() throws ->[Self] {
         try run(["list"]).components(separatedBy:.newlines).compactMap{line in
             let quoted=line.components(separatedBy:"\"")

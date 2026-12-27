@@ -139,7 +139,60 @@ private struct ShowCard:View {
     }
 }
 
+struct SidebarLayout:Codable,Equatable {
+    static let watch=["Discover","Movies","TV Shows","Trending","Upcoming","Calendar","For You","Watch Later","Collections","History","Downloaded"]
+    static let library=["All transfers","Downloads","Seeding","Paused","Scheduled"]
+    var order=[String]()
+    var hidden=Set<String>()
+    var showStatus=true
+    static func decode(_ data:Data)->Self {(try? JSONDecoder().decode(Self.self,from:data)) ?? Self()}
+    func items(_ tags:[String])->[String] {
+        let all=Self.watch+Self.library+Set(tags.filter{!$0.isEmpty}).sorted().map{"#"+$0}
+        var seen=Set<String>()
+        return (order+all).filter{all.contains($0) && seen.insert($0).inserted}
+    }
+    func visible(_ tags:[String])->[String] {
+        let list=items(tags).filter{!hidden.contains($0)}
+        return list.isEmpty ? ["Discover"]:list
+    }
+    static func label(_ key:String)->String {key.hasPrefix("#") ? "Tag · "+key.dropFirst():key}
+}
+
+private struct SidebarEditor:View {
+    @Binding var draft:SidebarLayout
+    let tags:[String]
+    var body:some View {
+        let rows=draft.items(tags)
+        Section("Sidebar"){
+            Text("Choose your destinations and move them into order. The first visible item opens at launch.").font(.caption)
+            ForEach(rows,id:\.self){key in
+                let index=rows.firstIndex(of:key) ?? 0
+                HStack{
+                    Toggle(SidebarLayout.label(key),isOn:Binding(get:{!draft.hidden.contains(key)},set:{on in
+                        if on {draft.hidden.remove(key)}else{draft.hidden.insert(key)}
+                    })).disabled(!draft.hidden.contains(key) && draft.visible(tags).count==1)
+                    Spacer()
+                    ForEach([-1,1],id:\.self){step in
+                        let action=step<0 ? "Move up":"Move down"
+                        Button{
+                            var updated=rows
+                            updated.swapAt(index,index+step)
+                            draft.order=updated
+                        }label:{Image(systemName:step<0 ? "chevron.up":"chevron.down")}
+                        .disabled(!rows.indices.contains(index+step)).help(action)
+                        .accessibilityLabel(action+" "+SidebarLayout.label(key))
+                    }
+                }
+            }
+            Toggle("Show transfer graph and speeds",isOn:$draft.showStatus)
+            Button("Restore default sidebar"){draft=SidebarLayout()}
+        }
+    }
+}
+
 struct LayoutSettings:View {
+    @Binding var sidebar:SidebarLayout
+    let tags:[String]
     @ObservedObject var shelf=Shelf.shared
     @AppStorage("posterWidth") private var width=146.0
     @AppStorage("iconRail") private var compact=false
@@ -152,6 +205,7 @@ struct LayoutSettings:View {
                 Toggle("Show previews on poster hover",isOn:$hover)
                 Slider(value:$width,in:120...218,step:2){Text("Poster width · \(Int(width))")}
             }
+            SidebarEditor(draft:$sidebar,tags:tags)
             Section("Discover"){
                 let rows=shelf.data.layout ?? HomeRow.allCases
                 ForEach(rows.indices,id:\.self){i in

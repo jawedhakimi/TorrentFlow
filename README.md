@@ -1,6 +1,18 @@
 # Pixel
 
-## Pixel 2.3
+## Pixel 2.4
+
+- Open a series to read the overview and browse thumbnails by season. Select an episode to see its synopsis, recommended source, filters and download location. Episodes returns to the list. Upcoming episodes show a date until released.
+- Settings → Layout → Sidebar lets you hide, reorder or restore destinations, including tags. The first visible destination opens at launch. Apply (⌘S) commits sidebar edits. Other settings save automatically.
+
+- Open films & TV in Discover, Movies and TV Shows lists Blender Foundation films from [WebTorrent](https://webtorrent.io/free-torrents) and feature films and classic television marked public domain or CC0 by Internet Archive contributors. Archive entries are individual items, including individual episodes. Verify rights locally. Listings may lack safe torrent files or active peers. Search Archive from the results toolbar or switch these resources off in Settings → Resources.
+- Settings → Playback → Search sources queries the public Stremio add-ons directory (popular, new and featured listings, up to 40 distinct pages per search) and the official Stremio registry. Directories can change or be unavailable. Filter by provider or host. Add checks the selected HTTPS manifest before saving it. A stream declaration does not guarantee torrent results. The first add-on fills an empty primary field. Others join the additional sources. Open collections are managed in Resources. No torrent source is enabled by default. Existing user-configured sources are retained. The title page links to Apple TV and a regional JustWatch search. These services show their own availability and prices.
+- Settings → Security shows active uploads, VPN interface, stream cache, file screening, privacy and usage terms. Saved transfers pause on completion by default. Change the seeding limit there. Active transfers can still upload and all peers can observe network addresses. The engine blocks suspicious extensions, executable flags and symlinks, including bundled extras. Screening is not a malware scan.
+- A required VPN must expose a connected tunnel interface through macOS. Pixel requests libtorrent interface binding and pauses on failed checks. Catalog, trailer and other app traffic is outside this control. Check routing independently.
+- Optional Pixel Viewer in the standalone app opens completed MP4, MOV and M4V documents under App Sandbox with read-only document access. Live playback and the full-featured player remain in-process. Sandbox playback omits custom subtitles, watch parties and resume tracking.
+- For distribution, set PIXEL_DEVELOPER_ID to a Developer ID Application identity and PIXEL_NOTARY_PROFILE to an existing notarytool Keychain profile before running both release scripts. This submits the release disk image to Apple. Local builds omit both variables and use ad hoc signing.
+
+## Library and player
 
 Pixel replaces TorrentFlow and retains its existing bundle identifier, application support folder and preference keys. Quit any other copy before opening Pixel. Both use the same local library.
 
@@ -27,7 +39,7 @@ The macOS interface uses monochrome pixel icons, bitmap section headings, high-c
 
 ## Installation
 
-Open build/Pixel-2.3.0-arm64.dmg and drag Pixel into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
+Open build/Pixel-2.4.0-arm64.dmg and drag Pixel into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
 
 To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/pixel-stage/Pixel.app. Keep the current DMG in the project’s build/ folder. The packaging script verifies the replacement before deleting old versioned Pixel and TorrentFlow arm64 installers and their checksums. The separate build.sh script produces a development build only.
 
@@ -35,18 +47,22 @@ To rebuild the standalone app and disk image on the development Mac, run `bash s
 
 Open Settings with Command and comma. The menu bar icon shows transfer rates and player controls even when the main window is closed.
 
-- **Playback** lets you choose a preferred resolution, audio and subtitle languages, and styling for imported and online text captions. Smart Pick can retry up to three alternate English sources after a stall. Health estimates use release listings. Temporary playback adjusts read-ahead between 2 and 32 MiB. In the last 90 seconds of an episode the player can prepare a local file or look up the next stream. A new remote transfer waits for Play Now or the countdown.
+- **Playback** lets you choose a preferred resolution, audio and subtitle languages, and styling for imported and online text captions. Smart Pick can retry up to three alternate English sources after a stall. Health estimates use release listings. Temporary playback adjusts read-ahead between 2 and 32 MiB. Download the next episode when playback starts is on by default. This can start a second peer-to-peer transfer before the countdown, including when watching a saved episode. Turn it off to avoid the extra network and storage use.
 - **Player** supports media keys, ten-second jumps by double-clicking either side, a sleep timer and skipping named opening or credits chapters. More opens a separate system player for Picture in Picture and AirPlay. Native playback and timeline thumbnails need AVFoundation-compatible media. Output routing also depends on the receiver and its ability to play the source. Close the system window to return to the built-in player. Edit key assignments in Shortcuts.
 - **Discovery** includes Trending by catalog popularity, Upcoming films, a US TV calendar, cast and director credits, related titles and For You suggestions based on local genres. Open Advanced Filters to choose a release year range. Drag each handle or use the steppers for individual years. Both endpoints are included. All years clears the range. The same panel includes minimum rating, language and country. Filters use loaded metadata and omit unknown values. Filtered scrolling loads more pages automatically. After four extra pages without matches, choose Load more to keep searching. Language lookups send IMDb IDs to Wikidata, which also supplies upcoming film dates and credits. Calendar requests use TVmaze. Results depend on provider coverage.
 - **Profiles** separate watchlists, collections, favorites, viewing progress and history locally. Settings and saved downloads are shared. Private viewing suppresses new history and watched marks. Network requests and saved transfers remain visible. Optional Trakt import reads up to 50 history entries using a client ID and personal access token. It deduplicates titles, resolves IDs with Cinemeta and records watched marks locally. It never uploads changes. The app does not save credentials.
-- **Transfers** controls folder organization, completion alerts, battery and VPN pause rules, and a temporary playback limit. The limit stops playback when polling detects the threshold. Disk use can exceed it. Cleanup targets marked temporary stream directories older than 24 hours. VPN monitoring polls system service state and can miss brief disconnections.
+- **Transfers** controls folder organization, completion alerts, battery and VPN pause rules, and a temporary playback limit. The limit stops playback when polling detects the threshold. Disk use can exceed it. Set unfinished cache retention from zero (clear on stop) through 720 hours. The default is 24 hours. VPN monitoring polls system service state and can miss brief disconnections.
 - **Updates** includes Sparkle 2.11.1. To activate it, configure an HTTPS SUFeedURL and the matching Base64 SUPublicEDKey in Sources/Info.plist and publish signed appcast entries. This local build leaves both unset.
 
 ## Continue Watching
 
-Discover shows the last 50 unfinished videos. Choose a card to resume, or use its × to forget the position. Playback also resumes when opening the same source and file from Downloads. Positions are saved locally every five seconds and on pause or close. Temporary playback records include the magnet needed to reconnect, so availability still depends on peers. The video cache is cleared as before.
+Discover shows the last 50 unfinished videos. Choose a card to resume, or use its × to forget the position. Playback also resumes when opening the same source and file from Downloads. Positions are saved locally every five seconds and on pause or close. Temporary playback records include the magnet needed to reconnect, so availability still depends on peers. The playback cache expires independently.
 
-At the end of an episode, Pixel checks for the next available episode in your library. For temporary catalog streams it can also look up an English-labeled source from your configured provider. A 10-second countdown lets you choose Play Now or Cancel (Esc). Closing the player cancels the countdown. Saved downloads only advance to library files. Episode matching uses catalog selections or names such as S01E02.
+Pixel keeps each profile’s watch progress indefinitely in `~/Library/Application Support/TorrentFlow/watch-history*.json`. This file stores the latest progress or watched status per video without stream links. Existing watched marks remain in the profile’s shelf file. Both episode browsers show progress. Settings → Profiles → Clear viewing history removes both progress and watched marks. Private viewing skips recording.
+
+The Next Episode button beside the ten-second controls skips directly to the next playable episode and marks the current one watched. If Pixel cannot find one, it leaves playback and progress alone.
+
+At the end of an episode, Pixel checks for the next available episode in your library. For temporary catalog streams it can also look up an English-labeled source from your configured provider. A 10-second countdown lets you choose Play Now or Cancel (Esc). Closing the player cancels the countdown. Already downloaded episodes are reused. Episode matching uses catalog selections or names such as S01E02.
 
 ## Watch, seasons and trailers
 
@@ -54,7 +70,7 @@ During video playback Pixel prevents idle display sleep. The pointer hides over 
 
 Go to file selects the completed download in Finder. For a season pack the transfer button reveals its primary video. Use the player's More menu for the current episode or the Files list for individual episodes.
 
-Watch starts one temporary peer-to-peer stream. The player requests ranges and a read-ahead buffer. Playing a full movie can transfer the entire file. Temporary data can grow to the size of the video. Closing the built-in player, stopping in the sidebar, or quitting normally clears the cache. Existing library transfers keep their saved files. Playback requires available peers and a compatible player.
+Watch starts with a read-ahead buffer and then requests the entire playing video in a marked macOS temporary folder. A following episode can share the same torrent folder or use a separate temporary transfer. Unfinished cache data can be reused by the same profile and source until expiry. The system can purge temporary files earlier. Pixel checks age at launch and every minute while running. Completed viewing clears the temporary folder when it is released, including after episodes sharing a folder finish. Private viewing clears on stop. Explicitly saved downloads stay in the library. Source availability, configured limits, and free space affect caching.
 
 Select a TV episode and click Download season to review its season. The highest-ranked matching indexed source for each episode is selected using your quality and text filters. Deselect episodes or change the folder before confirming. Missing or unindexed episodes are skipped. Files in the same torrent share a transfer. Stop a temporary stream first if it uses the same torrent.
 

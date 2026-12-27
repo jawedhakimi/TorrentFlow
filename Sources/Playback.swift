@@ -129,8 +129,25 @@ final class Playback: NSObject, NSWindowDelegate {
             if error != nil {c.cancel()}else{self?.pump(c,offset+data.count,end)}
         })
     }
+    static var isolatedApp:URL? {
+        let url=Bundle.main.bundleURL.appending(path:"Contents/Helpers/Pixel Viewer.app")
+        return FileManager.default.fileExists(atPath:url.path) ? url:nil
+    }
     func play(_ job:Transfer,_ stats:Stats,_ path:String,position:Int=0,fail:@escaping(String)->Void){
         guard let values=stats.media[path],values.count==2,values[1]>0 else{fail("Waiting for video metadata.");return}
+        if stats.complete,Stats.native(path),Stats.video(path),UserDefaults.standard.bool(forKey:"isolatedPlayback"){
+            let folder=URL(filePath:job.folder).resolvingSymlinksInPath()
+            let file=folder.appending(path:path).standardizedFileURL.resolvingSymlinksInPath()
+            guard let app=Self.isolatedApp,file.path.hasPrefix(folder.path+"/"),
+                  (try? file.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else{
+                fail("Isolated player or file unavailable.");return
+            }
+            stop()
+            NSWorkspace.shared.open([file],withApplicationAt:app,configuration:.init()){_,error in
+                if let error {DispatchQueue.main.async{fail(error.localizedDescription)}}
+            }
+            return
+        }
         do {
             try start(id:job.id,index:Int32(values[0]),length:values[1],ext:URL(filePath:path).pathExtension.lowercased(),ready:{[weak self] url in
                 guard let self else{return}

@@ -12,6 +12,13 @@ cp Scripts/party-relay.py WATCH-PARTY.md "build/pixel-stage/Watch Party/"
 work=$(mktemp -d build/.package.XXXXXXXX)
 trap 'rm -f "$work/$name" "$work/$name.sha256"; rmdir "$work"' EXIT
 hdiutil create -volname Pixel -srcfolder build/pixel-stage -fs HFS+ -format UDZO "$work/$name"
+if [[ -n "${PIXEL_DEVELOPER_ID:-}" ]]; then
+    : "${PIXEL_NOTARY_PROFILE:?Set PIXEL_NOTARY_PROFILE to the notarytool Keychain profile}"
+    codesign --sign "$PIXEL_DEVELOPER_ID" --timestamp "$work/$name"
+    xcrun notarytool submit "$work/$name" --keychain-profile "$PIXEL_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$work/$name"
+    xcrun stapler validate "$work/$name"
+fi
 hdiutil verify "$work/$name"
 (cd "$work" && shasum -a 256 "$name" > "$name.sha256" && shasum -a 256 -c "$name.sha256")
 mv -f "$work/$name" "$work/$name.sha256" build/
