@@ -1,5 +1,16 @@
 # Pixel
 
+## Pixel 2.5
+
+- **Playback** — More → Picture in picture keeps the video in the bottom-right corner while you browse. Restore expands it. Cinema mode enters full screen and hides controls sooner. Statistics compares the current download rate with estimated playback demand. Smart Pick retries available alternatives. Prepared episodes start as soon as the video is readable.
+- **Settings → Playback** — Enable resume confirmation to choose Resume or Start over. Pixel remembers embedded audio and subtitle languages, subtitle size and speed per series. Temporary playback gets priority over saved background downloads. While the video is still downloading, other saved transfers are capped at 128 KiB/s each or their lower configured limit.
+- **Skip cues** — Named chapters work immediately. For series over eight minutes, Pixel can also compare small visual fingerprints from the opening four minutes and final 150 seconds on this Mac. Repeated scenes across two episodes can offer a skip button on subsequent episodes. Timing, edits and playback speed affect matching. These cues never seek on their own.
+- **Discover** — Drag a row by its handle under Settings → Layout, or use its arrows. Recently released and Top rated use the available catalog. Because you watched uses the latest watched title. Turn on muted hover trailers for available YouTube previews. The toolbar toggles sidebar labels. Offline browsing switches to downloaded videos when the network is unavailable.
+- **Search and library** — Search Wikidata by title, actor, director or keyword from search results. The external service receives the query and coverage varies. Right-click an episode to change its watched mark. The season checkmark menu handles released episodes together. Choose a collection cover from its titles in Edit collection.
+- **Storage** — Settings → Transfers → Manage storage lists saved files and temporary cache groups. Clearing a group removes its temporary files together. Active caches are protected. Automatic cleanup reclaims the oldest idle caches below 2 GB free. The first Discover page and poster artwork are cached locally.
+- **Profiles** — Viewing time starts with version 2.5. Export a JSON backup or restore a trusted backup. Select a folder in iCloud Drive on both Macs using the same profile name for optional sync. Changes are checked once a minute while the app is running and idle. If both copies changed, choose which to keep in Profiles. The JSON file contains viewing history, show preferences, favorite titles, collections and selected shared preferences. Keep the folder private. It excludes video files, transfer links and credentials. Select a source again on another Mac to resume at the saved position. Clearing history does not remove exported backups.
+- **Release builds** — Provide PIXEL_UPDATE_FEED (an HTTPS URL ending in /appcast.xml), PIXEL_UPDATE_PUBLIC_KEY (the Sparkle EdDSA public key), PIXEL_DEVELOPER_ID and PIXEL_NOTARY_PROFILE to the packaging scripts. After building and notarizing the DMG, run bash Scripts/appcast.sh with the matching Sparkle key in the release Mac’s Keychain. It prepares build/appcast.xml for manual publication alongside the DMG. Local preview builds have no live feed.
+
 ## Pixel 2.4
 
 - Open a series to read the overview and browse thumbnails by season. Select an episode to see its synopsis, recommended source, filters and download location. Episodes returns to the list. Upcoming episodes show a date until released.
@@ -39,7 +50,7 @@ The macOS interface uses monochrome pixel icons, bitmap section headings, high-c
 
 ## Installation
 
-Open build/Pixel-2.4.0-arm64.dmg and drag Pixel into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
+Open build/Pixel-2.5.0-arm64.dmg and drag Pixel into Applications. Quit any older copy before starting the new one. The standalone build requires Apple silicon and macOS 27 or later. No Homebrew runtime is needed. The app is ad hoc signed and has not been notarized.
 
 To rebuild the standalone app and disk image on the development Mac, run `bash standalone.sh && bash dmg.sh` after installing the build dependencies below. The packaged app is in build/pixel-stage/Pixel.app. Keep the current DMG in the project’s build/ folder. The packaging script verifies the replacement before deleting old versioned Pixel and TorrentFlow arm64 installers and their checksums. The separate build.sh script produces a development build only.
 
@@ -60,7 +71,9 @@ Discover shows the last 50 unfinished videos. Choose a card to resume, or use it
 
 Pixel keeps each profile’s watch progress indefinitely in `~/Library/Application Support/TorrentFlow/watch-history*.json`. This file stores the latest progress or watched status per video without stream links. Existing watched marks remain in the profile’s shelf file. Both episode browsers show progress. Settings → Profiles → Clear viewing history removes both progress and watched marks. Private viewing skips recording.
 
-The Next Episode button beside the ten-second controls skips directly to the next playable episode and marks the current one watched. If Pixel cannot find one, it leaves playback and progress alone.
+The built-in player uses the main window. Back returns to the library. Press Esc to dismiss an open panel, leave full screen or return. In Continue Watching, select the series artwork or name to browse all episodes. The separate action below resumes playback or opens the suggested episode’s sources.
+
+Previous episode preserves your position. Next episode skips directly to the next playable episode and marks the current one watched. If Pixel cannot find one, it leaves playback and progress alone.
 
 At the end of an episode, Pixel checks for the next available episode in your library. For temporary catalog streams it can also look up an English-labeled source from your configured provider. A 10-second countdown lets you choose Play Now or Cancel (Esc). Closing the player cancels the countdown. Already downloaded episodes are reused. Episode matching uses catalog selections or names such as S01E02.
 

@@ -349,11 +349,7 @@ struct SimilarTitles:View {
     let titles:[Film]
     let navigate:(Film)->Void
     var matches:[Film] {
-        let genres=Set(film.genres ?? [])
-        var seen=Set([film.id])
-        return titles.filter{seen.insert($0.id).inserted}
-            .map{($0,genres.intersection($0.genres ?? []).count)}
-            .filter{$0.1>0}.sorted{$0.1>$1.1}.prefix(10).map{$0.0}
+        Array(Shelf.shared.similar(film,in:titles).prefix(10))
     }
     var body:some View {
         if !matches.isEmpty {

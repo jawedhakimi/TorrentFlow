@@ -155,13 +155,20 @@ final class Library:ObservableObject {
     }
     @Published private(set) var priorityID:String?
     private var playingID=""
+    private var playbackLimited=false
     func prioritize(_ id:String?) {
         priorityID=id
         playingID=Playback.shared.jobID
         for job in jobs where active.contains(job.id) {applyLimits(job)}
     }
     func effectiveDown(_ job:Transfer)->Int {
-        guard let priorityID,priorityID != job.id,stream?.id != job.id,Playback.shared.jobID != job.id else{return job.down}
+        guard stream?.id != job.id,Playback.shared.jobID != job.id else{return job.down}
+        if priorityID==nil {
+            guard !Playback.shared.jobID.isEmpty,Preferences.defaults.object(forKey:"favorPlayback") as? Bool != false,
+                  snapshots[Playback.shared.jobID]?.complete==false else{return job.down}
+            return job.down>0 ? min(job.down,128):128
+        }
+        guard priorityID != job.id else{return job.down}
         return job.down>0 ? min(job.down,32):32
     }
     func applyLimits(_ job:Transfer) {
@@ -293,6 +300,7 @@ final class Library:ObservableObject {
             stream=next;watched=false;launched=false;playingIndex=nil;samePackNext=nil
             startedWatching=Date();pendingPosition=position;alternatives=alternates
             applyLimits(next)
+            updateStream()
             return
         }
         stopStream()
@@ -312,6 +320,7 @@ final class Library:ObservableObject {
         if let promote {
             stream=promote
             applyLimits(promote)
+            updateStream()
             return
         }
         do {
@@ -348,8 +357,8 @@ final class Library:ObservableObject {
         let dir=FileManager.default.temporaryDirectory.appending(path:"TorrentFlow-"+job.id)
         if temp==dir.path {try? FileManager.default.removeItem(at:dir)}
     }
-    func stopStream(){
-        releaseUpcoming(retain:true)
+    func stopStream(discard:Bool=false){
+        releaseUpcoming(retain:!discard)
         guard saving==nil else{return}
         guard let job=stream else{return}
         if Playback.shared.jobID==job.id {Playback.shared.stop()}
@@ -358,7 +367,7 @@ final class Library:ObservableObject {
         snapshots[job.id]=nil
         stream=nil
         launched=false
-        StreamCache.close(job,retain:playingIndex != nil && !watched && !privateSession)
+        StreamCache.close(job,retain:!discard && playingIndex != nil && !watched && !privateSession)
         playingIndex=nil;samePackNext=nil;watched=false
     }
     func updateStream(){
@@ -417,10 +426,16 @@ final class Library:ObservableObject {
                 prioritize(nil)
             } else if playingID != Playback.shared.jobID {prioritize(id)}
         }
+        let playing=Playback.shared.jobID
+        let limited=snapshots[playing]?.complete==false && !playing.isEmpty
+        if playingID != playing || limited != playbackLimited {
+            playbackLimited=limited
+            prioritize(priorityID)
+        }
         ticks += 1
         if ticks % 30 == 0 { save(true) }
         #if !SESSION_TEST
-        if ticks % 60 == 0 {cleanCache()}
+        if ticks % 60 == 0 {cleanCache();reclaimSpace();Task { @MainActor in ProfileSync.shared.sync() }}
         if ticks % 1800 == 1 {Task { @MainActor in await Shelf.shared.poll() }}
         #endif
     }
@@ -504,7 +519,33 @@ final class ViewingHistory:ObservableObject {
         do {try JSONEncoder().encode(progress).write(to:archive,options:.atomic)}
         catch {NSLog("Unable to save watch history: %@",error.localizedDescription)}
     }
-    func clear(){save([]);progress=[:];persist()}
+    func replace(_ values:[String:WatchProgress]){
+        progress=values
+        save(items.compactMap{point in
+            guard let saved=values[point.historyKey],!saved.completed else{return nil}
+            var result=point
+            result.seconds=saved.seconds;result.duration=saved.duration
+            return result
+        })
+        persist()
+    }
+    func mark(_ keys:Set<String>,title:String,watched:Bool){
+        guard !Preferences.privateMode else{return}
+        var updated=progress
+        for key in keys {
+            let duration=updated[key]?.duration ?? 0
+            updated[key]=watched ? WatchProgress(title:title,seconds:duration,duration:duration,completed:true):nil
+        }
+        progress=updated
+        save(items.filter{!keys.contains($0.historyKey)})
+        persist()
+    }
+    func clear(){
+        save([]);progress=[:];persist()
+        Shelf.shared.data.watchSeconds=0
+        try? FileManager.default.removeItem(at:SegmentDetector.directory)
+        try? FileManager.default.removeItem(at:storage.appending(path:"before-sync"+Preferences.suffix+".json"))
+    }
     func record(_ point:WatchPoint){
         guard !Preferences.privateMode,point.seconds>0 else{return}
         if items.first?.id==point.id && items.first?.seconds==point.seconds && items.first?.duration==point.duration {return}
@@ -534,7 +575,10 @@ final class ViewingHistory:ObservableObject {
         return progress[key]
     }
     func remove(_ id:String){
-        if items.contains(where:{$0.id==id}) {save(items.filter{$0.id != id})}
+        if let point=items.first(where:{$0.id==id}) {
+            if progress[point.historyKey]?.completed==false {progress[point.historyKey]=nil;persist()}
+            save(items.filter{$0.id != id})
+        }
     }
     func forgetTransfer(_ id:String){
         save(items.filter{$0.jobID != id})

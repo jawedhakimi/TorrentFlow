@@ -3,14 +3,25 @@ import UserNotifications
 
 enum HomeRow:String,Codable,CaseIterable {
     case resume="Continue Watching",spotlight="Spotlight",picks="For You",saved="Watch Later"
+    case because="Because you watched",fresh="Recently released",rated="Top rated"
 }
 
 extension Shelf {
+    var homeRows:[HomeRow] {
+        var seen=Set<HomeRow>()
+        return ((data.layout ?? [])+HomeRow.allCases).filter{seen.insert($0).inserted}
+    }
     var shows:[Film] {
         let hidden=Set(data.dismissed ?? [])
         var seen=Set<String>()
         let history=data.recent+data.watched+data.favorites
         return history.filter{$0.type=="series" && !hidden.contains($0.id) && seen.insert($0.id).inserted}
+    }
+    func continuingShows(_ points:[WatchPoint])->[Film] {
+        let hidden=Set(data.dismissed ?? [])
+        var seen=Set<String>()
+        let candidates=points.compactMap(\.film)+data.recent+data.watched
+        return candidates.filter{$0.type=="series" && !hidden.contains($0.id) && seen.insert($0.id).inserted}
     }
     func favorite(_ f:Film)->Bool {data.favorites.contains{$0.id==f.id}}
     func dismissShow(_ film:Film) {
@@ -81,6 +92,7 @@ struct ShowRail:View {
     let removable:Bool
     let open:(Film)->Void
     let resume:(WatchPoint)->Void
+    let chooseEpisode:(Film,Episode)->Void
     var body:some View {
         if !shows.isEmpty {
             VStack(alignment:.leading,spacing:10) {
@@ -88,7 +100,7 @@ struct ShowRail:View {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing:16) {
                         ForEach(shows){film in
-                            ShowCard(film:film,point:shelf.unfinished(film,history.items),removable:removable,open:open,resume:resume)
+                            ShowCard(film:film,point:shelf.unfinished(film,history.items),removable:removable,open:open,resume:resume,chooseEpisode:chooseEpisode)
                         }
                     }
                 }
@@ -97,13 +109,14 @@ struct ShowRail:View {
     }
 }
 
-private struct ShowCard:View {
+struct ShowCard:View {
     @ObservedObject var shelf=Shelf.shared
     let film:Film
     let point:WatchPoint?
     let removable:Bool
     let open:(Film)->Void
     let resume:(WatchPoint)->Void
+    let chooseEpisode:(Film,Episode)->Void
     @ViewState private var episodes:[Episode]?
     var label:String {
         if let p=point,let e=p.episode {return "Resume S"+e.replacingOccurrences(of:":",with:" E")+" · "+String(format:"%d:%02d",p.seconds/60,p.seconds%60)}
@@ -112,21 +125,36 @@ private struct ShowCard:View {
         return episodes.isEmpty ? "View episodes":"Caught up"
     }
     var body:some View {
-        Button {
-            if let point {resume(point)} else {open(film)}
-        } label:{
-            VStack(alignment:.leading,spacing:6){
-                AsyncImage(url:(film.background ?? film.poster).flatMap(URL.init(string:))){img in
-                    img.resizable().scaledToFill()
-                }placeholder:{Color.gray.opacity(0.18)}
-                .frame(width:222,height:122).clipShape(PixelFrame())
-                .overlay(alignment:.bottom){
-                    if let p=point {ProgressView(value:min(1,Double(p.seconds)/Double(max(1,p.duration)))).tint(.white).padding(6)}
-                }
-                Text(film.name).font(.headline).lineLimit(1)
-                Text(label).font(.caption).lineLimit(1)
-            }.frame(width:222,alignment:.leading)
-        }.buttonStyle(.plain)
+        VStack(alignment:.leading,spacing:6){
+            Button {open(film)} label:{
+                VStack(alignment:.leading,spacing:6){
+                    AsyncImage(url:(film.background ?? film.poster).flatMap(URL.init(string:))){img in
+                        img.resizable().scaledToFill()
+                    }placeholder:{Color.gray.opacity(0.18)}
+                    .frame(width:222,height:122).clipShape(PixelFrame())
+                    .overlay(alignment:.bottom){
+                        if let p=point {ProgressView(value:min(1,Double(p.seconds)/Double(max(1,p.duration)))).tint(.white).padding(6)}
+                    }
+                    HStack {
+                        Text(film.name).font(.headline).lineLimit(1)
+                        Spacer(minLength:4)
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("View series and all episodes")
+            Button {
+                if let point {resume(point)}
+                else if let episodes,let next=shelf.suggested(film,episodes,[]) {
+                    chooseEpisode(film,next)
+                } else {open(film)}
+            } label:{
+                HStack(spacing:6){
+                    Image(systemName:point==nil ? "rectangle.stack":"play.fill")
+                    Text(label).font(.caption.bold()).lineLimit(1)
+                    Spacer(minLength:0)
+                }.padding(.horizontal,9).frame(height:28).background(.white.opacity(0.1),in:PixelFrame())
+            }.buttonStyle(.plain)
+        }.frame(width:222,alignment:.leading)
         .overlay(alignment:.topLeading){Heart(film:film).padding(5)}
         .overlay(alignment:.topTrailing){
             if removable {
@@ -135,7 +163,7 @@ private struct ShowCard:View {
                 }.buttonStyle(.plain).padding(5).help("Hide on Discover and keep progress")
             }
         }
-        .task(id:film.id){if point==nil {episodes=try? await Catalog.episodes(film.id)}}
+        .task(id:point?.id){if point==nil {episodes=try? await Catalog.episodes(film.id)}}
     }
 }
 
@@ -197,20 +225,24 @@ struct LayoutSettings:View {
     @AppStorage("posterWidth") private var width=146.0
     @AppStorage("iconRail") private var compact=false
     @AppStorage("hoverPreview") private var hover=true
+    @AppStorage("hoverTrailers") private var clips=false
     @ViewState private var issue=""
     var body:some View {
         Form {
             Section("Appearance"){
                 Toggle("Compact sidebar",isOn:$compact)
                 Toggle("Show previews on poster hover",isOn:$hover)
+                Toggle("Play muted trailer clips on hover",isOn:$clips).disabled(!hover)
+                Text("Available trailers load from YouTube after a short hover.").font(.caption)
                 Slider(value:$width,in:120...218,step:2){Text("Poster width · \(Int(width))")}
             }
             SidebarEditor(draft:$sidebar,tags:tags)
             Section("Discover"){
-                let rows=shelf.data.layout ?? HomeRow.allCases
+                let rows=shelf.homeRows
                 ForEach(rows.indices,id:\.self){i in
                     let row=rows[i]
                     HStack{
+                        Image(systemName:"line.3.horizontal").foregroundStyle(.secondary).draggable(row.rawValue)
                         Toggle(row.rawValue,isOn:Binding(get:{shelf.data.hidden?.contains(row) != true},set:{ on in
                             var hidden=shelf.data.hidden ?? []
                             hidden.removeAll{$0==row}
@@ -223,8 +255,16 @@ struct LayoutSettings:View {
                             label:{Image(systemName:step<0 ? "chevron.up":"chevron.down")}
                                 .disabled(!rows.indices.contains(i+step)).help(step<0 ? "Move up":"Move down")
                         }
+                    }.dropDestination(for:String.self){values,_ in
+                        guard let raw=values.first,let source=rows.firstIndex(where:{$0.rawValue==raw}) else{return false}
+                        var updated=rows
+                        updated.remove(at:source)
+                        updated.insert(rows[source],at:i)
+                        shelf.data.layout=updated
+                        return true
                     }
                 }
+                .onMove{from,to in var moved=rows;moved.move(fromOffsets:from,toOffset:to);shelf.data.layout=moved}
                 Button("Restore hidden shows"){shelf.data.dismissed=[]}.disabled((shelf.data.dismissed ?? []).isEmpty)
             }
             Section("Favorite TV shows"){

@@ -17,6 +17,14 @@ fi
 bash Scripts/prepare-player.sh
 bash Scripts/compile.sh
 cp Sources/Info.plist "$c/"
+if [[ -n "${PIXEL_UPDATE_FEED:-}" || -n "${PIXEL_UPDATE_PUBLIC_KEY:-}" ]]; then
+    [[ "$PIXEL_UPDATE_FEED" == https://* ]]
+    [[ $(printf '%s' "$PIXEL_UPDATE_PUBLIC_KEY" | base64 -D | wc -c) -eq 32 ]]
+    plutil -insert SUFeedURL -string "$PIXEL_UPDATE_FEED" "$c/Info.plist"
+    plutil -insert SUPublicEDKey -string "$PIXEL_UPDATE_PUBLIC_KEY" "$c/Info.plist"
+    plutil -insert SUEnableAutomaticChecks -bool YES "$c/Info.plist"
+    plutil -insert SUAutomaticallyUpdate -bool YES "$c/Info.plist"
+fi
 plutil -insert PixelSigning -string "$signing" "$c/Info.plist"
 cp Sources/Pixel.icns "$c/Resources/"
 plutil -replace LSMinimumSystemVersion -string 27.0 "$c/Info.plist"

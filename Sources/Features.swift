@@ -39,6 +39,9 @@ enum Preferences {
 }
 
 struct ShelfData:Codable {
+    var watchSeconds:Int?
+    var showSettings:[String:ShowSettings]?
+    var covers:[String:String]?
     var layout:[HomeRow]?
     var hidden:[HomeRow]?
     var actors:[String]?
@@ -92,11 +95,12 @@ final class Shelf:ObservableObject {
     }
     func recommendations(_ titles:[Film])->[Film] {
         guard !Preferences.privateMode else{return []}
-        var genres=[String:Int](),cast=[String:Int]()
+        var genres=[String:Int](),cast=[String:Int](),directors=[String:Int]()
         for film in data.favorites+data.recent.prefix(20)+data.watched.prefix(20) {
             let weight=favorite(film) ? 4:1
             for g in film.genres ?? [] {genres[g,default:0]+=weight}
             for a in film.cast ?? [] {cast[a,default:0]+=weight*2}
+            for d in film.director ?? [] {directors[d,default:0]+=weight*3}
         }
         for a in data.actors ?? [] {cast[a,default:0]+=30}
         var ranked=[(Film,Int)]()
@@ -104,6 +108,7 @@ final class Shelf:ObservableObject {
             var score=0
             for g in f.genres ?? [] {score+=genres[g] ?? 0}
             for a in f.cast ?? [] {score+=cast[a] ?? 0}
+            for d in f.director ?? [] {score+=directors[d] ?? 0}
             if score>0 {ranked.append((f,score))}
         }
         return ranked.sorted{$0.1>$1.1}.map{$0.0}
@@ -122,7 +127,7 @@ extension SourceRank {
 enum StreamCache {
     static var root:URL {FileManager.default.temporaryDirectory}
     static func mark(_ url:URL){
-        try? Data("TorrentFlow".utf8).write(to:url.appending(path:".torrentflow-cache"))
+        try? Data("TorrentFlow".utf8).write(to:url.appending(path:".torrentflow-cache"),options:.atomic)
     }
     static var hours:Int {max(0,min(720,UserDefaults.standard.object(forKey:"cacheHours") as? Int ?? 24))}
     static func owned(_ url:URL)->Date? {

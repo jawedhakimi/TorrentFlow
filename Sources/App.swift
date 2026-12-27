@@ -6,8 +6,7 @@ import AVKit
     @StateObject var library = Library()
     var body: some Scene {
         Window("Pixel",id:"main"){
-            Dashboard(lib:library).pixelTheme()
-                .frame(minWidth:850,minHeight:520)
+            PlaybackSurface {Dashboard(lib:library).pixelTheme()}
         }.defaultSize(width:1080,height:670)
         .commands { ShortcutHelpCommands() }
 
@@ -37,6 +36,7 @@ private struct ShortcutHelpCommands:Commands {
 }
 
 struct Dashboard:View {
+    @ObservedObject private var connectivity=Connectivity.shared
     @ObservedObject var lib:Library
     @ViewState private var section:String? = "Discover"
     @ViewState private var selected:String?
@@ -246,6 +246,8 @@ struct Dashboard:View {
     }
     @ToolbarContentBuilder var actions:some ToolbarContent {
         ToolbarItemGroup {
+            Button {compact.toggle()} label:{Image(systemName:compact ? "sidebar.left":"rectangle.compress.horizontal")}
+                .help(compact ? "Show sidebar labels":"Show icons only")
             Button { add() } label: { PixelGlyph("plus") }
                 .help("Add transfer").accessibilityLabel("Add transfer").keyboardShortcut("n")
             Button { if let path = choose(false) { add(path) } } label: { PixelGlyph("folder.badge.plus") }
@@ -274,7 +276,12 @@ struct Dashboard:View {
         NavigationSplitView {sidebar} detail:{
             HStack(spacing:0){
                 if let section, browse.contains(section) {
-                    if section=="Downloaded" {DownloadedLibrary(lib:lib,query:query)}
+                    if section=="Downloaded" || connectivity.offline {
+                        VStack(alignment:.leading){
+                            if connectivity.offline {Label("Offline · Downloaded videos",systemImage:"wifi.slash").padding(.horizontal)}
+                            DownloadedLibrary(lib:lib,query:query)
+                        }
+                    }
                     else {
                         Cinema(page:section,query:query,folder:destination,watch:{lib.watch($0,alternates:$1)},resume:lib.resumeVideo,season:addSeason){ job in draft=job }.id(profile)
                     }
