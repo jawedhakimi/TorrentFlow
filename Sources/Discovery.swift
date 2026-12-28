@@ -56,7 +56,7 @@ struct DownloadedLibrary:View {
                                     OfflinePoster(film:job.film).frame(width:width,height:width*1.48).clipped()
                                     Image(systemName:"play.circle.fill").font(.largeTitle).shadow(radius:6)
                                 }.clipShape(PixelFrame())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).browseKey{play(job,s,path)}
                             Text(s.name).lineLimit(1).help(s.name)
                             if let film=job.film {
                                 Text(film.summary).font(.caption).lineLimit(2)
@@ -162,6 +162,7 @@ struct YearRangeSlider: View {
 
 struct FilterPanel:View {
     @Binding var filter:DiscoveryFilter
+    let resetExtras:()->Void
     var body:some View {
         VStack(alignment:.leading,spacing:12){
             Text("Filter loaded titles").font(.headline)
@@ -174,7 +175,7 @@ struct FilterPanel:View {
             Text("Minimum IMDb rating · "+String(format:"%.1f",filter.rating))
             Slider(value:$filter.rating,in:0...10,step:0.5)
             Text("Language lookup sends loaded IMDb IDs to Wikidata. Missing values are excluded when a filter is active.").font(.caption).foregroundStyle(.secondary)
-            Button("Reset filters"){filter=DiscoveryFilter()}
+            Button("Reset filters"){filter=DiscoveryFilter();resetExtras()}
         }.padding(18).frame(width:360)
     }
 }

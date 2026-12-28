@@ -2,8 +2,8 @@ import SwiftUI
 import UserNotifications
 
 enum HomeRow:String,Codable,CaseIterable {
-    case resume="Continue Watching",spotlight="Spotlight",picks="For You",saved="Watch Later"
-    case because="Because you watched",fresh="Recently released",rated="Top rated"
+    case resume="Continue Watching",fresh="Recently released",spotlight="Spotlight",picks="For You",saved="Watch Later"
+    case because="Because you watched",rated="Top rated"
 }
 
 extension Shelf {
@@ -141,7 +141,7 @@ struct ShowCard:View {
                         Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
                     }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help("View series and all episodes")
+            }.buttonStyle(.plain).help("View series and all episodes").browseKey{open(film)}
             Button {
                 if let point {resume(point)}
                 else if let episodes,let next=shelf.suggested(film,episodes,[]) {

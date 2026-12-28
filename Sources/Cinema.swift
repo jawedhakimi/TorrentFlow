@@ -1,7 +1,32 @@
 import SwiftUI
 
+struct PixelSearch:View {
+    @Binding var query:String
+    @FocusState private var focused:Bool
+    var body:some View {
+        HStack(spacing:8){
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search",text:$query).textFieldStyle(.plain).focused($focused)
+                .onSubmit {focused=false}
+                .onExitCommand {if query.isEmpty {focused=false}else{query=""}}
+            if !query.isEmpty {
+                Button{query="";focused=true}label:{Image(systemName:"xmark.circle.fill")}
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }.padding(.horizontal,12).frame(minWidth:140,idealWidth:320,maxWidth:360).frame(height:32)
+        .background(.white.opacity(focused ? 0.13:0.07),in:Capsule())
+        .contentShape(Capsule()).onTapGesture{focused=true}
+        .background {
+            Button("Find"){focused=true}.keyboardShortcut("f",modifiers:.command)
+                .frame(width:0,height:0).opacity(0).accessibilityHidden(true)
+        }
+    }
+}
+
 struct Cinema:View {
-    let page,query,folder:String
+    let page:String
+    @Binding var query:String
+    let folder:String
     let watch:(Transfer,[Alternate])->Void
     let resume:(WatchPoint)->Void
     let season:([Transfer])->Void
@@ -23,6 +48,7 @@ struct Cinema:View {
     @AppStorage("privateViewing") private var privacy=false
     @ViewState private var filters=DiscoveryFilter()
     @ViewState private var filtering=false
+    @ViewState private var sorting=false
     @ViewState private var languages=[String:[String]]()
     @ViewState private var languageIssue=""
     @ViewState private var collection="Favorites"
@@ -52,10 +78,15 @@ struct Cinema:View {
     @ViewState private var attempts=0
     @ViewState private var translating=false
     @ObservedObject private var history=ViewingHistory.shared
+    @ViewState private var latestMovies:[Film]=[]
+    @ViewState private var latestShows:[Film]=[]
     @ViewState private var details:[String:Film]=[:]
     func enrich(_ f:Film) async {
         guard f.rating==nil,details[f.id]==nil,f.imdbURL != nil else{return}
-        if let full=try? await Catalog.details(f),full.id==f.id {details[f.id]=full}
+        let full=(try? await Catalog.details(f)) ?? f
+        guard !Task.isCancelled else{return}
+        let rated=await IMDbRatings.shared.filling(full)
+        if !Task.isCancelled {details[f.id]=rated}
     }
     var saved:[Film] { (try? JSONDecoder().decode([Film].self,from:stored)) ?? [] }
     var list:[Film] {
@@ -89,6 +120,58 @@ struct Cinema:View {
         if marked(f){items.removeAll{$0.id==f.id}}else{items.insert(f,at:0)}
         if let data=try? JSONEncoder().encode(items){stored=data}
     }
+    private var catalogControls:some View {
+        HStack(spacing:8){
+            PixelSearch(query:$query)
+            Button{filtering.toggle()}label:{
+                PixelGlyph("filter").frame(width:32,height:32)
+                    .background(filters.active || !activeGenre.isEmpty || openOnly ? Color.white:Color.clear,in:PixelFrame())
+                    .foregroundStyle(filters.active || !activeGenre.isEmpty || openOnly ? Color.black:Color.white)
+            }.buttonStyle(.plain).accessibilityLabel("Filter").help("Filter titles")
+            .popover(isPresented:$filtering){
+                VStack(spacing:0){
+                    VStack(alignment:.leading,spacing:10){
+                        if ["Movies","TV Shows","Discover"].contains(page) && (archiveEnabled || (shortsEnabled && page != "TV Shows") || openOnly) {
+                            Toggle("Open films & TV only",isOn:$openOnly).onChange(of:openOnly){_,_ in genre=""}
+                        }
+                        if !openOnly && (search.isEmpty || page=="Watch Later") {
+                            Picker("Genre",selection:Binding(get:{activeGenre},set:{genre=$0})){
+                                Text("All genres").tag("")
+                                ForEach(genres,id:\.self){Text($0)}
+                            }
+                        }
+                    }.padding(.horizontal,18).padding(.top,16)
+                    FilterPanel(filter:$filters){genre="";openOnly=false}
+                }.frame(width:360)
+            }
+            Button{sorting.toggle()}label:{
+                PixelGlyph("sort").frame(width:32,height:32)
+                    .foregroundStyle(sorting ? Color.black:Color.white)
+                    .background(sorting ? Color.white:Color.white.opacity(0.10),in:PixelFrame())
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).fixedSize().layoutPriority(1)
+            .accessibilityLabel("Sort by").accessibilityValue(order.rawValue).help("Sort by · "+order.rawValue)
+            .popover(isPresented:$sorting){
+                VStack(alignment:.leading,spacing:4){
+                    Text("Sort by").font(.headline).padding(8)
+                    ForEach(CatalogOrder.allCases,id:\.self){option in
+                        Button{
+                            order=option
+                            sorting=false
+                        }label:{
+                            HStack{
+                                Text(option.rawValue)
+                                Spacer()
+                                if order==option {PixelGlyph("checkmark",size:14)}
+                            }.padding(8).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        .accessibilityAddTraits(order==option ? .isSelected:[])
+                    }
+                }.padding(8).frame(width:240)
+            }
+        }
+    }
+
     @ViewBuilder private var catalogPage:some View {
         let ordered=Catalog.exactFirst(order.sorted(list,details:details),query:search)
         VStack(spacing:0){
@@ -101,30 +184,6 @@ struct Cinema:View {
                     Text(search.isEmpty ? page : "Search results").lineLimit(1)
                 }
                 Spacer()
-                if ["Movies","TV Shows","Discover"].contains(page) && (archiveEnabled || (shortsEnabled && page != "TV Shows") || openOnly) {
-                    Button{
-                        openOnly.toggle();genre=""
-                    }label:{
-                        ViewThatFits(in:.horizontal){
-                            Text(openOnly ? "All titles":"Open films & TV").fixedSize()
-                            Image(systemName:openOnly ? "square.grid.2x2":"film.stack")
-                        }
-                    }.help(openOnly ? "All titles":"Open films & TV")
-                }
-                if !openOnly && (search.isEmpty || page=="Watch Later") {
-                    Picker("Genre",selection:Binding(get:{activeGenre},set:{genre=$0})){
-                        Text("All genres").tag("")
-                        ForEach(genres,id:\.self){Text($0)}
-                    }.labelsHidden().frame(width:138)
-                }
-                Picker("Sort by",selection:$order){
-                    ForEach(CatalogOrder.allCases,id:\.self){option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }.labelsHidden().frame(width:177).help("Sort loaded titles. New pages are merged into this order.")
-                Button{filtering.toggle()}label:{PixelGlyph("filter").padding(2).background(filters.active ? Color.white:Color.clear).foregroundStyle(filters.active ? Color.black:Color.white)}
-                    .help("Advanced filters").popover(isPresented:$filtering){FilterPanel(filter:$filters)}
-                SettingsLink {PixelGlyph("gear")}.help("Settings")
             }.padding(.horizontal,22).padding(.vertical,14)
             if openOnly && !personal && page != "Upcoming" {
                 HStack{
@@ -173,6 +232,12 @@ struct Cinema:View {
     }
     var body:some View {
         catalogPage.background(Color(white:0.065))
+        .toolbar {
+            if page != "Calendar" && selected == nil {
+                ToolbarItem(placement:.principal){catalogControls}
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
         .allowsHitTesting(selected==nil).accessibilityHidden(selected != nil)
         .overlay {detailPanel}
         .environment(\.colorScheme,.dark)
@@ -257,7 +322,8 @@ struct Cinema:View {
                         .help("Toggle watchlist")
                 }.controlSize(.large)
             }.frame(maxWidth:430,alignment:.leading).padding(28)
-        }.frame(height:330).clipShape(PixelFrame())
+        }.frame(height:330).clipShape(PixelFrame()).browseKey{selected=hero}
+        .task(id:hero.id){await enrich(hero)}
 
     }
     @ViewBuilder private var detailPanel:some View {
@@ -319,13 +385,6 @@ struct Cinema:View {
     private func homeFilms(_ row:HomeRow,_ items:[Film])->[Film] {
         switch row {
         case .saved:return watchLater.filter{$0.type != "series"}
-        case .fresh:
-            let year=Calendar.current.component(.year,from:Date())
-            let recent=items.filter{film in
-                guard let y=film.releaseYear,(year-1...year).contains(y) else{return false}
-                return (Shelf.date(film.released) ?? .distantPast)<=Date()
-            }
-            return recent.sorted{($0.released ?? $0.releaseInfo ?? "")>($1.released ?? $1.releaseInfo ?? "")}
         case .rated:return CatalogOrder.highest.sorted(items.filter{(details[$0.id] ?? $0).rating != nil},details:details)
         case .because:
             guard !privacy,let film=shelf.data.watched.first else{return []}
@@ -336,23 +395,40 @@ struct Cinema:View {
     @ViewBuilder private func home(_ row:HomeRow,_ items:[Film])->some View {
         switch row {
         case .resume: if !privacy {ContinueWatching(open:{selected=$0},chooseEpisode:chooseEpisode,resume:resume)}
+        case .fresh:
+            VStack(alignment:.leading,spacing:22){
+                homeRail("Latest movies",latestMovies.isEmpty ? Catalog.newest(items.filter{$0.type=="movie"}) : latestMovies,limit:50)
+                homeRail("Latest TV shows",latestShows.isEmpty ? Catalog.newest(items.filter{$0.type=="series"}) : latestShows,limit:50)
+            }.task {
+                async let movies=try? Catalog.latest("movie")
+                async let shows=try? Catalog.latest("series")
+                let (films,series)=await (movies,shows)
+                guard !Task.isCancelled else{return}
+                if let films {latestMovies=films}
+                if let series {latestShows=series}
+            }
         case .spotlight: if let hero=items.first {spotlight(hero)}
         default:
             let films=homeFilms(row,items)
             let heading=row == .because ? "Because you watched "+(shelf.data.watched.first?.name ?? ""):row.rawValue
-            if !films.isEmpty {
-                if row == .because {Text(heading).font(.title3.bold()).lineLimit(1)}else{PixelHeading(heading)}
-                ScrollView(.horizontal){
-                    LazyHStack(spacing:16) {
-                        ForEach(films.prefix(12)){f in
-                            Button{selected=f}label:{
-                                VStack(alignment:.leading){
-                                    OfflinePoster(film:f)
-                                    .frame(width:width,height:width*1.48).clipShape(PixelFrame())
-                                    Text(f.name).lineLimit(1)
-                                }.frame(width:width)
-                            }.buttonStyle(.plain).overlay(alignment:.topLeading){Heart(film:f).padding(5)}
-                        }
+            homeRail(heading,films,personalized:row == .because)
+        }
+    }
+
+    @ViewBuilder private func homeRail(_ heading:String,_ films:[Film],personalized:Bool=false,limit:Int=12)->some View {
+        if !films.isEmpty {
+            if personalized {Text(heading).font(.title3.bold()).lineLimit(1)}else{PixelHeading(heading)}
+            ScrollView(.horizontal){
+                LazyHStack(spacing:16) {
+                    ForEach(films.prefix(limit)){f in
+                        Button{selected=f}label:{
+                            VStack(alignment:.leading){
+                                OfflinePoster(film:f)
+                                .frame(width:width,height:width*1.48).clipShape(PixelFrame())
+                                Text(f.name).lineLimit(1)
+                                Text((details[f.id] ?? f).summary).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }.frame(width:width)
+                        }.buttonStyle(.plain).browseKey{selected=f}.task(id:f.id){await enrich(f)}.overlay(alignment:.topLeading){Heart(film:f).padding(5)}
                     }
                 }
             }
@@ -373,7 +449,7 @@ struct Cinema:View {
                             if let rating=(details[f.id] ?? f).rating {Text(rating).foregroundStyle(.white).fixedSize()}
                         }.font(.caption).task(id:f.id){await enrich(f)}
                     }.frame(width:width,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).browseKey{selected=f}
                 .overlay(alignment:.top){
                     if hover,preview==f.id {
                         let info=details[f.id] ?? f
@@ -529,6 +605,7 @@ struct SourcePanel:View{
                             Heart(film:info)
                             Button{if currentEpisode != nil {episode=""}else{back()}}label:{Label(currentEpisode==nil ? "Back":"Episodes",systemImage:"chevron.left")}
                                 .keyboardShortcut(.cancelAction).controlSize(.large)
+                                .browseKey(.back){if currentEpisode != nil {episode=""}else{back()}}
                         }
                         ScrollView {
                             Group {
@@ -543,7 +620,8 @@ struct SourcePanel:View{
             }.frame(width:geo.size.width,height:geo.size.height).clipped()
         }
         .task {
-            full=try? await Catalog.details(film)
+            full=(try? await Catalog.details(film)) ?? film
+            if let item=full,item.rating==nil {full=await IMDbRatings.shared.filling(item)}
             if let genre=info.genres?.first {moreFilms=(try? await Catalog.listing(film.type,"",genre:genre)) ?? []}
         }
         .sheet(isPresented:Binding(get:{!person.isEmpty},set:{if !$0{person=""}})){
@@ -611,11 +689,12 @@ struct SourcePanel:View{
         let date=Shelf.date(item.released)
         let upcoming=(date ?? .distantPast)>Date()
         let next=item.id==suggestion && !privateViewing
-        return Button {
+        let chooseEpisode:()->Void = {
             returnTo=item.id
             results=[];issue="";busy=true;filter="";quality="All";provider=""
             episode=item.id
-        } label:{
+        }
+        return Button(action:chooseEpisode) {
             HStack(spacing:12){
                 thumbnail(item,width:112)
                     .overlay(alignment:.bottom){
@@ -636,7 +715,7 @@ struct SourcePanel:View{
                 Spacer(minLength:0)
                 Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
             }.padding(7).background(Color.white.opacity(next ? 0.13:0.035),in:PixelFrame()).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(item.overview ?? item.description ?? item.label)
+        }.buttonStyle(.plain).help(item.overview ?? item.description ?? item.label).browseKey(.detail,action:chooseEpisode)
         .contextMenu {
             Button(watched ? "Mark episode unwatched":"Mark episode watched"){
                 shelf.setWatched(film,episodes:[item],watched:!watched)
@@ -670,10 +749,12 @@ struct SourcePanel:View{
             }else{
                 HStack{
                     Button{changeSeason(-1)}label:{Image(systemName:"chevron.left")}.disabled(season==seasons.first).help("Previous season")
+                        .browseKey(.detail){changeSeason(-1)}
                     Picker("Season",selection:$season){
                         ForEach(seasons,id:\.self){n in Text(seasonLabel(n)).tag(n)}
                     }.labelsHidden().frame(maxWidth:.infinity)
                     Button{changeSeason(1)}label:{Image(systemName:"chevron.right")}.disabled(season==seasons.last).help("Next season")
+                        .browseKey(.detail){changeSeason(1)}
                 }.controlSize(.large)
                 ScrollViewReader{proxy in
                     ScrollView{
@@ -835,8 +916,10 @@ struct SourcePanel:View{
                                     Spacer()
                                     Button{select(source,currentEpisode,true,[])} label:{PixelGlyph("play.fill",size:14)}
                                         .buttonStyle(.borderedProminent).help("Watch").accessibilityLabel("Watch")
+                                        .browseKey(.detail){select(source,currentEpisode,true,[])}
                                     Button{select(source,currentEpisode,false,[])} label:{PixelGlyph("arrow.down.circle",size:14)}
                                         .help("Download…").accessibilityLabel("Download")
+                                        .browseKey(.detail){select(source,currentEpisode,false,[])}
                                 }
                                 if sources.count>1,let provider=source.provider {Text(provider).font(.caption).foregroundStyle(.secondary)}
                                 Text(source.title ?? "Torrent").font(.callout).lineLimit(5).foregroundStyle(.white.opacity(0.83))
@@ -894,7 +977,7 @@ private struct ContinueWatching:View {
                                     Text(point.title).font(.headline).lineLimit(1)
                                     Text("Resume at "+time(point.seconds)).monospacedDigit().foregroundStyle(.secondary)
                                 }.frame(width:228,alignment:.leading).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).browseKey{resume(point)}
                             .overlay(alignment:.topTrailing){
                                 Button{history.remove(point.id)} label:{
                                     Image(systemName:"xmark").padding(7).background(.black.opacity(0.7),in:Circle())

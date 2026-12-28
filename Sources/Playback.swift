@@ -26,7 +26,10 @@ struct PlaybackSurface<Dashboard:View>:View {
                         .transition(.opacity)
                 }
             }
+            .ignoresSafeArea(.container,edges:playing ? .top:[])
+            .background((playing ? Color.black:Color.clear).ignoresSafeArea())
             .animation(.easeInOut(duration:0.18),value:playing)
+            .toolbarBackground(playing ? .hidden:.automatic,for:.windowToolbar)
             .toolbar(playing ? .hidden:.automatic,for:.windowToolbar)
     }
 }

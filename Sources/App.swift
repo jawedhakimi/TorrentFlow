@@ -16,8 +16,9 @@ import AVKit
         }.menuBarExtraStyle(.window)
         Window("Keyboard Shortcuts",id:"player-shortcuts"){
             VStack(alignment:.leading,spacing:16){
-                Label("Player shortcuts",systemImage:"keyboard").font(.title2.bold())
-                Text("Use these keys while the video player is active.").foregroundStyle(.secondary)
+                Label("Keyboard shortcuts",systemImage:"keyboard").font(.title2.bold())
+                BrowseHelp()
+                Text("During playback").font(.headline)
                 Divider()
                 PlayerShortcutList()
             }.padding(24).frame(width:490).pixelTheme()
@@ -26,9 +27,28 @@ import AVKit
     }
 }
 
+private struct AddTransferKey:FocusedValueKey {
+    typealias Value=(String)->Void
+}
+
+private extension FocusedValues {
+    var addTransfer:AddTransferKey.Value? {
+        get {self[AddTransferKey.self]}
+        set {self[AddTransferKey.self]=newValue}
+    }
+}
+
 private struct ShortcutHelpCommands:Commands {
+    @FocusedValue(\.addTransfer) private var addTransfer
     @Environment(\.openWindow) private var openWindow
     var body:some Commands {
+        CommandGroup(replacing:.newItem){
+            Button("Add Transfer…"){addTransfer?("")}
+                .keyboardShortcut("n").disabled(addTransfer==nil)
+            Button("Open Torrent…"){
+                if let path=choose(false){addTransfer?(path)}
+            }.keyboardShortcut("o").disabled(addTransfer==nil)
+        }
         CommandGroup(after:.help){
             Button("Keyboard Shortcuts"){openWindow(id:"player-shortcuts")}
         }
@@ -38,6 +58,7 @@ private struct ShortcutHelpCommands:Commands {
 struct Dashboard:View {
     @ObservedObject private var connectivity=Connectivity.shared
     @ObservedObject var lib:Library
+    @ViewState private var priorPages=[String]()
     @ViewState private var section:String? = "Discover"
     @ViewState private var selected:String?
     @ViewState private var query = ""
@@ -100,6 +121,7 @@ struct Dashboard:View {
             .background(section==key ? Color.white : Color.clear,in:PixelFrame())
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(section==key ? .isSelected : [])
+        .browseKey(.sidebar){query="";section=key;selected=lib.jobs.first{matches($0,key)}?.id}
     }
     @ViewBuilder var sidebar:some View {
         if compact {
@@ -120,6 +142,7 @@ struct Dashboard:View {
                 .foregroundStyle(section==name ? Color.black:Color.white)
                 .background(section==name ? Color.white:Color.clear,in:PixelFrame())
         }.buttonStyle(.plain).help(SidebarLayout.label(name)).accessibilityLabel(SidebarLayout.label(name))
+        .browseKey(.sidebar){query="";section=name;selected=lib.jobs.first{matches($0,name)}?.id}
     }
     var expandedSidebar:some View {
         VStack(spacing: 0) {
@@ -132,7 +155,7 @@ struct Dashboard:View {
     private var sidebarNavigation: some View {
         ScrollView{
             VStack(alignment:.leading,spacing:2){
-                SettingsLink {HStack{PixelGlyph("pixelP",size:23);PixelHeading("Pixel");Spacer();Text(profile).font(.caption).lineLimit(1)}}.buttonStyle(.plain)
+                SettingsLink {HStack{PixelHeading("Pixel");Spacer();Text(profile).font(.caption).lineLimit(1)}}.buttonStyle(.plain)
                 if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white).font(.caption)}
                 let rows=destinations
                 let grouped=rows == rows.filter{browse.contains($0)}+rows.filter{!browse.contains($0)}
@@ -228,6 +251,7 @@ struct Dashboard:View {
                     Text("↓ "+bytes(s.value("down"))+"/s")
                 }.font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical,9).tag(j.id)
+            .browseKey{selected=j.id}
             .contextMenu{
                 Button(j.paused || j.waiting ? "Resume":"Pause"){toggle(j)}
                 Button("Edit transfer…"){draft=j}
@@ -242,21 +266,6 @@ struct Dashboard:View {
                     Text("Add a torrent file or paste a magnet link.")
                 } actions:{Button("Add transfer"){add()}.buttonStyle(.borderedProminent)}
             }
-        }
-    }
-    @ToolbarContentBuilder var actions:some ToolbarContent {
-        ToolbarItemGroup {
-            Button {compact.toggle()} label:{Image(systemName:compact ? "sidebar.left":"rectangle.compress.horizontal")}
-                .help(compact ? "Show sidebar labels":"Show icons only")
-            Button { add() } label: { PixelGlyph("plus") }
-                .help("Add transfer").accessibilityLabel("Add transfer").keyboardShortcut("n")
-            Button { if let path = choose(false) { add(path) } } label: { PixelGlyph("folder.badge.plus") }
-                .help("Open torrent").accessibilityLabel("Open torrent").keyboardShortcut("o")
-            Button { if let j=current { toggle(j) } } label: {
-                PixelGlyph((current?.paused == true || current?.waiting == true) ? "play.fill":"pause.fill")
-            }.help("Pause or resume").accessibilityLabel("Pause or resume").disabled(current==nil)
-            Button { removing=current } label: { PixelGlyph("minus.circle") }
-                .help("Remove").accessibilityLabel("Remove").disabled(current==nil)
         }
     }
     func addSeason(_ jobs:[Transfer]){
@@ -283,7 +292,7 @@ struct Dashboard:View {
                         }
                     }
                     else {
-                        Cinema(page:section,query:query,folder:destination,watch:{lib.watch($0,alternates:$1)},resume:lib.resumeVideo,season:addSeason){ job in draft=job }.id(profile)
+                        Cinema(page:section,query:$query,folder:destination,watch:{lib.watch($0,alternates:$1)},resume:lib.resumeVideo,season:addSeason){ job in draft=job }.id(profile)
                     }
                 } else {
                 queue.frame(minWidth:360)
@@ -293,9 +302,21 @@ struct Dashboard:View {
                 }
                 }
             }.navigationTitle(section ?? groups[0])
-            .searchable(text:$query)
-            .toolbar{actions}
+            .toolbar {
+                if !browse.contains(section ?? "") || section=="Downloaded" || connectivity.offline {
+                    ToolbarItem(placement:.principal){PixelSearch(query:$query)}
+                }
+            }
         }
+        .browseKey(.root){
+            if !query.isEmpty {query=""}
+            else if let last=priorPages.last {section=last}
+        }
+        .onChange(of:section){old,new in
+            if new==priorPages.last,!priorPages.isEmpty {priorPages.removeLast()}
+            else if let old,destinations.contains(old){priorPages=Array(priorPages.suffix(49))+[old]}
+        }
+        .focusedSceneValue(\.addTransfer,add)
         .onChange(of:visible.map(\.id)){_,ids in if !ids.contains(selected ?? "") && !browse.contains(section ?? "") {selected=ids.first} }
         .onChange(of:lib.snapshots[selected ?? ""]?.complete){_,done in
             if done==true && section==groups[1] && visible.isEmpty {section=groups[0]}
@@ -322,5 +343,143 @@ struct Dashboard:View {
         .alert("Pixel",isPresented:Binding(get:{lib.message != nil},set:{if !$0{lib.message=nil}})){
             Button("OK"){lib.message=nil}
         } message:{Text(lib.message ?? "")}
+    }
+}
+
+// Geometry comes from mounted controls so navigation follows the adaptive grid,
+// horizontal rails and sidebar without guessing how many columns fit.
+enum BrowseRole {case sidebar, card, detail, back, root}
+
+extension View {
+    func browseKey(_ role:BrowseRole = .card,action:@escaping ()->Void)->some View {
+        overlay {BrowseMarker(role:role,action:action).allowsHitTesting(false).accessibilityHidden(true)}
+    }
+}
+
+private struct BrowseMarker:NSViewRepresentable {
+    let role:BrowseRole
+    let action:()->Void
+    func makeNSView(context:Context)->BrowseTarget {
+        let target=BrowseTarget()
+        target.role=role
+        return target
+    }
+    func updateNSView(_ view:BrowseTarget,context:Context){
+        view.role=role
+        view.activate=action
+    }
+    static func dismantleNSView(_ view:BrowseTarget,coordinator:()){
+        view.unregister()
+    }
+}
+
+private final class BrowseTarget:NSView {
+    var role=BrowseRole.card
+    var activate:()->Void={}
+    private static let targets=NSHashTable<BrowseTarget>.weakObjects()
+    private static weak var current:BrowseTarget?
+    private static weak var lastCard:BrowseTarget?
+    private var monitor:Any?
+    override func hitTest(_ point:NSPoint)->NSView? {nil}
+    override func viewDidMoveToWindow(){
+        super.viewDidMoveToWindow()
+        unregister()
+        guard window != nil else{return}
+        Self.targets.add(self)
+        if role == .root {
+            monitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown]){[weak self] event in
+                guard let self,let window=self.window,event.window===window,window.isKeyWindow,
+                      window.attachedSheet==nil else{return event}
+                if event.type == .leftMouseDown {Self.highlight(nil);Self.lastCard=nil;return event}
+                guard !(window.firstResponder is NSTextView),
+                      event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
+                      Playback.shared.player==nil || Playback.shared.docked else{return event}
+                return self.handle(event) ? nil:event
+            }
+        }
+    }
+    func unregister(){
+        if let monitor {NSEvent.removeMonitor(monitor);self.monitor=nil}
+        Self.targets.remove(self)
+        if Self.current===self {Self.highlight(nil)}
+    }
+    private var rect:NSRect {convert(bounds,to:nil)}
+    private static func highlight(_ target:BrowseTarget?){
+        current?.layer?.borderWidth=0
+        current=target
+        guard let target else{return}
+        target.wantsLayer=true
+        target.layer?.borderColor=NSColor.white.cgColor
+        target.layer?.borderWidth=3
+        target.layer?.cornerRadius=6
+        var scroll=target.enclosingScrollView
+        while let container=scroll,let document=container.documentView {
+            document.scrollToVisible(document.convert(target.bounds,from:target))
+            scroll=container.superview?.enclosingScrollView
+        }
+    }
+    private func handle(_ event:NSEvent)->Bool {
+        let key=event.keyCode
+        guard [36,76,51,123,124,125,126].contains(key) else{return false}
+        let targets=Self.targets.allObjects.filter{$0.window===window && !$0.isHiddenOrHasHiddenAncestor && !$0.bounds.isEmpty}
+        let back=targets.first{$0.role == .back}
+        if key==51 {
+            if !event.isARepeat {
+                (back ?? self).activate()
+                Self.highlight(back != nil ? Self.lastCard:nil)
+                if back == nil {Self.lastCard=nil}
+            }
+            return true
+        }
+        let choices=targets.filter{back != nil ? $0.role == .detail : ($0.role == .card || $0.role == .sidebar)}
+        let current=choices.first{$0===Self.current}
+        let entering=key==36 || key==76
+        if let current,entering {
+            if !event.isARepeat {
+                if current.role == .card {Self.lastCard=current}
+                current.activate()
+            }
+            return true
+        }
+        guard let current else{
+            if entering && Self.lastCard == nil {return false}
+            let visible=choices.filter{!$0.visibleRect.isEmpty}
+            let cards=visible.filter{$0.role != .sidebar}
+            let first=(cards.isEmpty ? visible:cards).min{
+                let a=$0.rect,b=$1.rect
+                return a.maxY==b.maxY ? a.minX<b.minX:a.maxY>b.maxY
+            }
+            let previous=visible.first{$0===Self.lastCard}
+            if entering && previous == nil {return false}
+            Self.highlight(previous ?? first)
+            if entering && !event.isARepeat {previous?.activate()}
+            return first != nil
+        }
+        let horizontal=key==123 || key==124
+        let origin=current.rect
+        func score(_ item:BrowseTarget)->CGFloat {
+            if !horizontal && (item.role == .sidebar) != (current.role == .sidebar) {return .infinity}
+            let r=item.rect
+            let dx=r.midX-origin.midX,dy=r.midY-origin.midY
+            let distance=horizontal ? (key==124 ? dx:-dx):(key==126 ? dy:-dy)
+            let cross=horizontal ? abs(dy):abs(dx)
+            let overlap=horizontal ? min(origin.maxY,r.maxY)-max(origin.minY,r.minY):min(origin.maxX,r.maxX)-max(origin.minX,r.minX)
+            guard distance>1,(!horizontal || overlap>0),horizontal || r.maxY != origin.maxY else{return .infinity}
+            return distance+cross*0.6+(overlap>0 ? 0:200)
+        }
+        if let next=choices.min(by:{score($0)<score($1)}),score(next).isFinite {
+            Self.highlight(next)
+        }
+        return true
+    }
+}
+
+struct BrowseHelp:View {
+    var body:some View {
+        VStack(alignment:.leading,spacing:6){
+            Text("Arrow keys · Move between items")
+            Text("Return / Enter · Open the highlighted item")
+            Text("Backspace · Go back")
+        }
     }
 }

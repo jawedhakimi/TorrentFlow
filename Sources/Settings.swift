@@ -130,12 +130,18 @@ struct FlowSettings:View {
             }.font(.callout)
         }
     }
+    @AppStorage("imdbRatings") private var imdbRatings=true
     var resources:some View {
         Form {
             Section("Open films & TV"){
                 Toggle("Internet Archive · Public-domain films and classic TV",isOn:$archiveEnabled)
                 Toggle("WebTorrent · Blender open movies",isOn:$shortsEnabled)
-                Text("Select Open films & TV in Discover, Movies or TV Shows. Archive rights are uploader-supplied. Check the original listing before sharing.").font(.caption)
+                Text("Select Open films & TV only in the filter menu on Discover, Movies or TV Shows. Archive rights are uploader-supplied. Check the original listing before sharing.").font(.caption)
+            }
+            Section("IMDb ratings"){
+                Toggle("Fill missing ratings from IMDb",isOn:$imdbRatings)
+                Text("For personal, non-commercial use. Pixel downloads the ratings table at most once a day and looks up titles locally.").font(.caption)
+                Link("IMDb non-commercial datasets",destination:URL(string:"https://developer.imdb.com/non-commercial-datasets/")!)
             }
             Section("Movie and TV search"){
                 Text("Cinemeta searches by default. These switches show extra search buttons. Each service receives your query only when you click its button.")
@@ -337,6 +343,7 @@ struct FlowSettings:View {
     }
     var bindings:some View {
         Form{
+            Section("Browsing"){BrowseHelp()}
             Section("Choose a key to swap assignments"){
                 ForEach(keys.indices,id:\.self){i in
                     Picker(Hotkeys.titles[i],selection:Binding(get:{keys[i]},set:{key in

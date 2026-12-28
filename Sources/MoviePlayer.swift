@@ -209,7 +209,7 @@ final class MoviePlayer: NSViewController {
         case 124:forward()
         case 125:changeVolume(max(0,controls.volume-0.05))
         case 126:changeVolume(min(1,controls.volume+0.05))
-        case 53:
+        case 51,53:
             if event.isARepeat {return true}
             if nextVideo != nil {cancelNext()}
             else if controls.panel != nil {controls.panel=nil}
