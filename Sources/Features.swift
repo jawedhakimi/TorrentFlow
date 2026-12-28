@@ -49,6 +49,36 @@ struct ShelfData:Codable {
     var checked:[String:Date]?
     var lastEpisode:[String:String]?
     var alerts:Bool?
+    var followedSeries:[Film]?
+    var mutedSeries:Set<String>?
+    var notificationShows:[Film] {
+        var ids=Set<String>()
+        return ((followedSeries ?? [])+favorites).filter{notifies($0) && ids.insert($0.id).inserted}
+    }
+    func notifies(_ film:Film)->Bool {
+        guard film.type=="series",film.imdbURL != nil else{return false}
+        if followedSeries?.contains(where:{$0.id==film.id})==true {return true}
+        return alerts==true && mutedSeries?.contains(film.id) != true && favorites.contains{$0.id==film.id}
+    }
+    mutating func setBell(_ film:Film,on:Bool){
+        guard film.type=="series",film.imdbURL != nil else{return}
+        followedSeries?.removeAll{$0.id==film.id}
+        mutedSeries?.remove(film.id)
+        if on {
+            followedSeries=(followedSeries ?? [])+[film]
+            var dates=checked ?? [:];dates[film.id]=Date();checked=dates
+        } else {
+            if favorites.contains(where:{$0.id==film.id}) {mutedSeries=(mutedSeries ?? []).union([film.id])}
+            checked?[film.id]=nil
+        }
+    }
+    mutating func setFavoriteAlerts(_ on:Bool){
+        let now=Date()
+        var dates=checked ?? [:]
+        for film in favorites where film.type=="series" && !notifies(film) && on {dates[film.id]=now}
+        alerts=on
+        checked=dates
+    }
     var watched=[Film]()
     var favorites=[Film]()
     var groups=[String:[Film]]()
@@ -58,7 +88,15 @@ struct ShelfData:Codable {
 final class Shelf:ObservableObject {
     static let shared=Shelf()
     var checking=false
-    @Published var data=ShelfData(){didSet{if let json=try? JSONEncoder().encode(data){try? json.write(to:file,options:.atomic)}}}
+    @Published var data=ShelfData(){didSet{
+        if let json=try? JSONEncoder().encode(data){try? json.write(to:file,options:.atomic)}
+        #if !SESSION_TEST
+        if data.notificationShows.map(\.id) != oldValue.notificationShows.map(\.id) {
+            Task { @MainActor in await self.poll() }
+        }
+        #endif
+    }}
+    var pollAgain=false
     var file:URL {storage.appending(path:"shelf"+Preferences.suffix+".json")}
     init(){reload()}
     func reload(){data=(try? JSONDecoder().decode(ShelfData.self,from:Data(contentsOf:file))) ?? ShelfData()}
@@ -87,9 +125,9 @@ final class Shelf:ObservableObject {
             var next=data
             next.favorites=items
             if film.type=="series",items.contains(where:{$0.id==film.id}){
-                var dates=next.checked ?? [:];dates[film.id]=Date();next.checked=dates
+                if !data.notifies(film){var dates=next.checked ?? [:];dates[film.id]=Date();next.checked=dates}
                 next.dismissed?.removeAll{$0==film.id}
-            }
+            } else {next.mutedSeries?.remove(film.id)}
             data=next
         }else{data.groups[group]=items}
     }

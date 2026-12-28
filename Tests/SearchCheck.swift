@@ -28,6 +28,22 @@ private final class Fixture:URLProtocol {
          {"id":"tt30645201","name":"Honey Don't!","type":"movie","imdbRating":"6"}]
         """#.utf8)
         let rows=try JSONDecoder().decode([Film].self,from:data)
+        let fixtures=try JSONDecoder().decode([Film].self,from:Data(#"""
+        [
+          {"id":"tt001","type":"series","name":"The Bear","description":"A chef returns to run a family restaurant."},
+          {"id":"tt002","type":"movie","name":"Kitchen Stories","description":"A family tries baking bread."},
+          {"id":"tt003","type":"movie","name":"Home","description":"An astronaut travels to Mars.","genres":["Adventure"]},
+          {"id":"tt004","type":"movie","name":"Cookies","description":"An expert deletes browser cookies."}
+        ]
+        """#.utf8))
+        let food=TopicQuery("movies about COOKING")
+        precondition(fixtures.filter{food.score($0)>0}.map(\.id)==["tt001","tt002"])
+        precondition(TopicQuery("chef restaurant").score(fixtures[0])>0)
+        precondition(TopicQuery("cooking astronaut").score(fixtures[0])==0)
+        precondition(TopicQuery("adventure").score(fixtures[2])>0)
+        precondition(TopicQuery("Mars").score(fixtures[2])>0)
+        precondition(!TopicQuery("  ").enabled)
+        print("Plot, genre, related terms and multi-word topic checks passed")
         for q in ["Honey don't","Honey Don’t","honey dont!"] {
             precondition(Catalog.exactFirst(CatalogOrder.highest.sorted(rows),query:q).first?.id=="tt30645201")
         }

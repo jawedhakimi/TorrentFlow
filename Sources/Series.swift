@@ -50,25 +50,149 @@ extension Shelf {
         points.first{$0.film?.id==film.id && $0.episode != nil && !data.episodes.contains(film.id+":"+($0.episode ?? ""))}
     }
     @MainActor func poll() async {
-        guard data.alerts==true,!Preferences.privateMode,!checking else{return}
+        if checking {pollAgain=true;return}
         checking=true
-        defer{checking=false}
+        defer {
+            checking=false
+            if pollAgain {pollAgain=false;Task {await self.poll()}}
+        }
         let profile=Preferences.profile
-        for film in data.favorites where film.type=="series" {
-            guard Preferences.profile==profile,!Preferences.privateMode,data.alerts==true else{return}
+        let shows=Preferences.privateMode ? []:data.notificationShows
+        let center=UNUserNotificationCenter.current()
+        let pending=await center.pendingNotificationRequests().filter{$0.identifier.hasPrefix("episode.")}
+        guard profile==Preferences.profile,!pollAgain else{return}
+        let active=Set(shows.map(\.id))
+        let retired=pending.filter{request in
+            guard let route=EpisodeAlert(request.content.userInfo) else{return true}
+            return route.profile != profile || !active.contains(route.show)
+        }
+        center.removePendingNotificationRequests(withIdentifiers:retired.map(\.identifier))
+        let cacheKey="scheduledEpisodes"
+        var scheduled=UserDefaults.standard.object(forKey:cacheKey) as? [String:Date] ?? [:]
+        for request in retired {scheduled[request.identifier]=nil}
+        UserDefaults.standard.set(scheduled,forKey:cacheKey)
+        guard !shows.isEmpty,!Preferences.privateMode else{return}
+        var upcoming=[String:EpisodeAlert]()
+        var refreshed=Set<String>()
+        for film in shows {
+            guard profile==Preferences.profile,!Preferences.privateMode,!pollAgain else{return}
             let now=Date()
-            guard let since=data.checked?[film.id] else{var dates=data.checked ?? [:];dates[film.id]=now;data.checked=dates;continue}
-            guard let list=try? await Catalog.episodes(film.id),profile==Preferences.profile,!Preferences.privateMode,data.alerts==true,favorite(film),data.checked?[film.id]==since else{continue}
-            if let newest=Self.ordered(list).last(where:{guard let date=Self.date($0.released) else{return false};return date>since && date<=now}){
-                let content=UNMutableNotificationContent()
-                content.title=film.name
-                content.body="New episode · "+newest.label
-                content.sound = .default
-                do {try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))}
+            let since=data.checked?[film.id] ?? now
+            guard let list=try? await Catalog.episodes(film.id),!list.isEmpty,
+                  profile==Preferences.profile,!Preferences.privateMode,data.notifies(film),!pollAgain else{continue}
+            refreshed.insert(film.id)
+            var released=[EpisodeAlert]()
+            for episode in Self.ordered(list) {
+                guard let alert=EpisodeAlert(film,episode,profile) else{continue}
+                if alert.date>now {upcoming[alert.id]=alert}
+                else if alert.date>since && scheduled[alert.id] != alert.date {released.append(alert)}
+            }
+            if let newest=released.last {
+                do {try await center.add(newest.request(delayed:false,count:released.count))}
                 catch {continue}
             }
-            if profile==Preferences.profile && favorite(film) {data.checked?[film.id]=now}
+            if profile==Preferences.profile && data.notifies(film) && !Preferences.privateMode && !pollAgain {
+                var checked=data.checked ?? [:];checked[film.id]=now;data.checked=checked
+            }
         }
+        guard profile==Preferences.profile,!Preferences.privateMode,!pollAgain else{return}
+        // Retain already queued alerts if Cinemeta was unreachable for a show.
+        for request in pending {
+            if let alert=EpisodeAlert(request.content.userInfo),alert.profile==profile,
+               active.contains(alert.show),!refreshed.contains(alert.show),alert.date>Date() {
+                upcoming[alert.id]=alert
+            }
+        }
+        let queue=upcoming.values.sorted{($0.date,$0.id)<($1.date,$1.id)}.prefix(48)
+        let wanted=Set(queue.map(\.id))
+        let existing=Set(pending.map(\.identifier))
+        let removed=existing.subtracting(wanted)
+        center.removePendingNotificationRequests(withIdentifiers:Array(removed))
+        scheduled=scheduled.filter{wanted.contains($0.key) || $0.value<=Date() && $0.value>Date().addingTimeInterval(-604800)}
+        for alert in queue {
+            guard profile==Preferences.profile,!Preferences.privateMode,!pollAgain else{break}
+            if existing.contains(alert.id),scheduled[alert.id]==alert.date {continue}
+            do {
+                try await center.add(alert.request(delayed:true))
+                scheduled[alert.id]=alert.date
+                UserDefaults.standard.set(scheduled,forKey:cacheKey)
+            } catch {continue}
+        }
+        UserDefaults.standard.set(scheduled,forKey:cacheKey)
+    }
+}
+
+struct EpisodeAlert:Equatable {
+    let profile,show,title,episode,label:String
+    let date:Date
+    var id:String {"episode.\(profile).\(show).\(episode)"}
+    init?(_ film:Film,_ item:Episode,_ profile:String){
+        guard let date=Shelf.date(item.released) else{return nil}
+        self.profile=profile;show=film.id;title=film.name;episode=item.id;label=item.label;self.date=date
+    }
+    init?(_ info:[AnyHashable:Any]){
+        guard let owner=info["profile"] as? String,let series=info["show"] as? String,
+              let name=info["title"] as? String,let key=info["episode"] as? String,
+              let description=info["label"] as? String,let time=info["release"] as? Double else{return nil}
+        profile=owner;show=series;title=name;episode=key;label=description;date=Date(timeIntervalSince1970:time)
+    }
+    func request(delayed:Bool,count:Int=1)->UNNotificationRequest {
+        let content=UNMutableNotificationContent()
+        content.title=title
+        content.body=count==1 ? "New episode · "+label : "\(count) new episodes · Latest · "+label
+        content.sound = .default
+        content.userInfo=["profile":profile,"show":show,"title":title,"episode":episode,"label":label,"release":date.timeIntervalSince1970]
+        let trigger=delayed ? UNTimeIntervalNotificationTrigger(timeInterval:max(1,date.timeIntervalSinceNow),repeats:false):nil
+        return UNNotificationRequest(identifier:id,content:content,trigger:trigger)
+    }
+}
+
+final class EpisodeNotifications:NSObject,UNUserNotificationCenterDelegate,ObservableObject {
+    static let shared=EpisodeNotifications()
+    @Published var destination:EpisodeAlert?
+    func userNotificationCenter(_ center:UNUserNotificationCenter,didReceive response:UNNotificationResponse,
+                                withCompletionHandler completionHandler:@escaping ()->Void){
+        guard response.actionIdentifier==UNNotificationDefaultActionIdentifier,
+              let alert=EpisodeAlert(response.notification.request.content.userInfo) else{completionHandler();return}
+        DispatchQueue.main.async {
+            self.destination=alert
+            NSApp.activate(ignoringOtherApps:true)
+            completionHandler()
+        }
+    }
+    func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification,
+                                withCompletionHandler completionHandler:@escaping (UNNotificationPresentationOptions)->Void){
+        let episode=notification.request.identifier.hasPrefix("episode.")
+        completionHandler(episode && !Preferences.privateMode ? [.banner,.list,.sound]:[])
+    }
+}
+
+struct EpisodeBell:View {
+    @ObservedObject private var shelf=Shelf.shared
+    @ViewState private var requesting=false
+    @ViewState private var denied=false
+    let film:Film
+    var body:some View {
+        let on=shelf.data.notifies(film)
+        let label=on ? "Turn off new episode alerts":"Notify me about new episodes"
+        Button {
+            if on {shelf.data.setBell(film,on:false);return}
+            requesting=true
+            let profile=Preferences.profile
+            Task { @MainActor in
+                defer {requesting=false}
+                let allowed=(try? await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound]))==true
+                guard Preferences.profile==profile else{return}
+                if allowed {shelf.data.setBell(film,on:true)} else {denied=true}
+            }
+        } label:{
+            Image(systemName:on ? "bell.fill":"bell").font(.system(size:15,weight:.bold))
+                .frame(width:30,height:30).foregroundStyle(on ? Color.black:Color.white)
+                .background(on ? Color.white:Color.black.opacity(0.82),in:PixelFrame())
+        }.buttonStyle(.plain).disabled(requesting).help(label).accessibilityLabel(label)
+        .alert("Allow notifications for Pixel",isPresented:$denied){
+            Button("OK",role:.cancel){}
+        } message:{Text("Open System Settings → Notifications → Pixel, allow notifications, then click the bell again.")}
     }
 }
 
@@ -81,7 +205,7 @@ struct Heart:View {
             Image(systemName:saved ? "heart.fill":"heart").font(.system(size:15,weight:.bold))
                 .frame(width:30,height:30).foregroundStyle(saved ? Color.black:Color.white)
                 .background(saved ? Color.white:Color.black.opacity(0.82),in:PixelFrame())
-        }.buttonStyle(.plain).help(saved ? "Remove from favorites":"Favorite and follow")
+        }.buttonStyle(.plain).help(saved ? "Remove from favorites":"Add to favorites")
     }
 }
 
@@ -268,18 +392,27 @@ struct LayoutSettings:View {
                 Button("Restore hidden shows"){shelf.data.dismissed=[]}.disabled((shelf.data.dismissed ?? []).isEmpty)
             }
             Section("Favorite TV shows"){
-                Toggle("Notify me about new episodes",isOn:Binding(get:{shelf.data.alerts==true},set:{on in
-                    if !on {shelf.data.alerts=false;return}
+                Toggle("New episode alerts for favorite shows",isOn:Binding(get:{shelf.data.alerts==true},set:{on in
+                    if !on {shelf.data.setFavoriteAlerts(false);return}
                     let profile=Preferences.profile
                     Task { @MainActor in
                         let ok=(try? await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound]))==true
                         guard profile==Preferences.profile else{return}
-                        shelf.data.alerts=ok
+                        shelf.data.setFavoriteAlerts(ok)
                         issue=ok ? "":"Check notification permissions in System Settings."
                         await shelf.poll()
                     }
                 }))
-                Text(issue.isEmpty ? "Checks Cinemeta every 30 minutes while Pixel is open and private viewing is off.":issue).font(.caption)
+                Text("Use the bell on a show to override this setting. Shows you follow individually keep their alerts when this switch is off.").font(.caption)
+                if !(shelf.data.followedSeries ?? []).isEmpty || !(shelf.data.mutedSeries ?? []).isEmpty {
+                    Button("Reset individual alerts to the favorites setting"){
+                        var next=shelf.data
+                        next.followedSeries=nil
+                        next.mutedSeries=nil
+                        shelf.data=next
+                    }
+                }
+                Text(issue.isEmpty ? "Pixel checks Cinemeta every 30 minutes while open and schedules up to 48 upcoming episodes with macOS, even if you quit. Private viewing pauses alerts.":issue).font(.caption)
             }
         }
     }

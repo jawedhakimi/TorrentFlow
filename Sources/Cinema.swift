@@ -27,6 +27,7 @@ struct Cinema:View {
     let page:String
     @Binding var query:String
     let folder:String
+    @Binding var notification:EpisodeAlert?
     let watch:(Transfer,[Alternate])->Void
     let resume:(WatchPoint)->Void
     let season:([Transfer])->Void
@@ -43,6 +44,39 @@ struct Cinema:View {
     @ViewState private var looking=false
     @ViewState private var feedback=""
     @ViewState private var titles=[Film]()
+    @AppStorage("smartSearch") private var smartSearch=true
+    @ViewState private var relatedTitles=[Film]()
+    @ViewState private var searchingTopics=false
+    @ViewState private var scope="All"
+    @ViewState private var topicKey=[String]()
+    private var topicSearch:Bool {
+        smartSearch && !openOnly && !personal && page != "Upcoming" && TopicQuery(search).enabled
+    }
+    private var topicResults:[Film] {
+        guard topicSearch,topicKey==key else{return titles}
+        if scope=="Titles" {return titles}
+        if scope=="Topics" {return relatedTitles}
+        var seen=Set<String>()
+        var combined=[Film]()
+        for i in 0..<max(titles.count,relatedTitles.count) {
+            for source in [titles,relatedTitles] where i<source.count {
+                if seen.insert(source[i].id).inserted {combined.append(source[i])}
+            }
+        }
+        return combined
+    }
+    private func searchTopics() async {
+        scope="All";relatedTitles=[];topicKey=key;searchingTopics=topicSearch
+        guard topicSearch else{return}
+        do {try await Task.sleep(for:.milliseconds(650))}catch{return}
+        let kinds=page=="Movies" ? ["movie"] : page=="TV Shows" ? ["series"]:["movie","series"]
+        var known=latestMovies+latestShows
+        if !privacy {known+=shelf.data.favorites+shelf.data.recent+saved}
+        let matches=await TopicSearch.shared.matches(search,kinds:kinds,known:known)
+        guard !Task.isCancelled,topicKey==key else{return}
+        relatedTitles=matches
+        searchingTopics=false
+    }
     @ViewState private var offsets=[String:Int]()
     @ObservedObject var shelf=Shelf.shared
     @AppStorage("privateViewing") private var privacy=false
@@ -106,7 +140,7 @@ struct Cinema:View {
             var seen=Set<String>()
             return (shelf.data.recent+shelf.data.watched).filter{seen.insert($0.id).inserted}
         }
-        guard page=="Watch Later" else{return titles}
+        guard page=="Watch Later" else{return topicResults}
         return watchLater.filter{ (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) &&
             (activeGenre.isEmpty || $0.genres?.contains(activeGenre)==true) }
     }
@@ -185,6 +219,19 @@ struct Cinema:View {
                 }
                 Spacer()
             }.padding(.horizontal,22).padding(.vertical,14)
+            if topicSearch {
+                HStack(spacing:10){
+                    Picker("Search results",selection:$scope){
+                        Text("All").tag("All")
+                        Text("Titles").tag("Titles")
+                        Text("Topics").tag("Topics")
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:232)
+                    if searchingTopics {ProgressView().controlSize(.small)}
+                    Text(searchingTopics ? "Finding related titles…" : "\(relatedTitles.count) topic matches · plots, genres and related words")
+                        .foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                    Spacer()
+                }.padding(.horizontal,22).padding(.bottom,10)
+            }
             if openOnly && !personal && page != "Upcoming" {
                 HStack{
                     Text("Open films & TV · Verify uploader rights before sharing.").font(.caption)
@@ -230,7 +277,7 @@ struct Cinema:View {
             }
         }
     }
-    var body:some View {
+    private var catalogSurface:some View {
         catalogPage.background(Color(white:0.065))
         .toolbar {
             if page != "Calendar" && selected == nil {
@@ -241,9 +288,18 @@ struct Cinema:View {
         .allowsHitTesting(selected==nil).accessibilityHidden(selected != nil)
         .overlay {detailPanel}
         .environment(\.colorScheme,.dark)
+        .onChange(of:notification){_,_ in openNotification()}
+    }
+    private var searchTaskKey:[String] {key+[String(smartSearch),String(privacy)]}
+    private var loadedSurface:some View {
+        catalogSurface
+        .task(id:searchTaskKey){await searchTopics()}
         .task(id:key+lookup){await searchProvider()}
         .task(id:key+[String(retry)]){await load()}
         .task(id:key+[filters.language,String(unfiltered.count)]){await lookupLanguages()}
+    }
+    var body:some View {
+        loadedSurface
         .task(id:hovering){
             preview=nil
             guard let id=hovering,hover else{return}
@@ -291,7 +347,7 @@ struct Cinema:View {
                         attempts=ordered.isEmpty ? attempts+1:0
                         advance()
                     }
-            } else if list.isEmpty {
+            } else if list.isEmpty && !searchingTopics {
                 ContentUnavailableView(page=="Watch Later" && search.isEmpty && activeGenre.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
             }
         }.padding(.horizontal,22).padding(.bottom,22)
@@ -339,7 +395,7 @@ struct Cinema:View {
                 j.tag=f.type=="movie" ? "Movies":"TV Shows"
                 selected=nil
                 if temporary {watch(j,alternates)} else {j.folder=Preferences.folder(folder,f);choose(j)}
-            }.id(f.id)
+            }.id([f.id,episodeLink?.episode ?? ""])
         }
     }
     private func lookupLanguages() async {
@@ -482,6 +538,14 @@ struct Cinema:View {
         busy=true
         retry+=1
     }
+    private func openNotification(){
+        guard let alert=notification,loadedKey==key else{return}
+        let film=shelf.data.notificationShows.first{$0.id==alert.show} ??
+            Film(id:alert.show,name:alert.title,type:"series",poster:nil,background:nil,description:nil,releaseInfo:nil,imdbRating:nil,genres:nil)
+        episodeLink=(film.id,alert.episode)
+        selected=film
+        notification=nil
+    }
     func load() async {
         let first=loadedKey != key
         let warm=page=="Discover" && search.isEmpty && !openOnly && activeGenre.isEmpty && !privacy
@@ -496,6 +560,7 @@ struct Cinema:View {
                 if page != "Movies" {offsets["series"]=0}
             }
         }
+        openNotification()
         busy=true;issue=""
         if page=="Upcoming" {
             do {titles=try await DiscoveryAPI.upcoming()}
@@ -603,6 +668,7 @@ struct SourcePanel:View{
                     VStack(alignment:.leading){
                         HStack{
                             Heart(film:info)
+                            if film.type=="series",film.imdbURL != nil {EpisodeBell(film:film)}
                             Button{if currentEpisode != nil {episode=""}else{back()}}label:{Label(currentEpisode==nil ? "Back":"Episodes",systemImage:"chevron.left")}
                                 .keyboardShortcut(.cancelAction).controlSize(.large)
                                 .browseKey(.back){if currentEpisode != nil {episode=""}else{back()}}

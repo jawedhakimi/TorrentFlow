@@ -1,13 +1,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import AVKit
+import UserNotifications
 
 @main struct PixelApp: App {
     @StateObject var library = Library()
+    @StateObject private var notifications=EpisodeNotifications.shared
+    @Environment(\.openWindow) private var openWindow
+    init(){UNUserNotificationCenter.current().delegate=EpisodeNotifications.shared}
     var body: some Scene {
         Window("Pixel",id:"main"){
             PlaybackSurface {Dashboard(lib:library).pixelTheme()}
         }.defaultSize(width:1080,height:670)
+        .onChange(of:notifications.destination){_,target in
+            if target != nil {openWindow(id:"main")}
+        }
         .commands { ShortcutHelpCommands() }
 
         Settings {FlowSettings(lib:library).pixelTheme()}
@@ -57,6 +64,8 @@ private struct ShortcutHelpCommands:Commands {
 
 struct Dashboard:View {
     @ObservedObject private var connectivity=Connectivity.shared
+    @ObservedObject private var notifications=EpisodeNotifications.shared
+    @ViewState private var episodeAlert:EpisodeAlert?
     @ObservedObject var lib:Library
     @ViewState private var priorPages=[String]()
     @ViewState private var section:String? = "Discover"
@@ -292,7 +301,7 @@ struct Dashboard:View {
                         }
                     }
                     else {
-                        Cinema(page:section,query:$query,folder:destination,watch:{lib.watch($0,alternates:$1)},resume:lib.resumeVideo,season:addSeason){ job in draft=job }.id(profile)
+                        Cinema(page:section,query:$query,folder:destination,notification:$episodeAlert,watch:{lib.watch($0,alternates:$1)},resume:lib.resumeVideo,season:addSeason){ job in draft=job }.id(profile)
                     }
                 } else {
                 queue.frame(minWidth:360)
@@ -322,6 +331,14 @@ struct Dashboard:View {
             if done==true && section==groups[1] && visible.isEmpty {section=groups[0]}
         }
         .onAppear{_=Releases.shared;chooseFirst()}
+        .onChange(of:notifications.destination,initial:true){_,target in
+            guard let target else{return}
+            if let player=Playback.shared.player {player.dock(true)}
+            query=""
+            section=destinations.contains("TV Shows") ? "TV Shows":"Discover"
+            episodeAlert=target
+            notifications.destination=nil
+        }
         .onChange(of:destinations){_,items in
             if !items.contains(section ?? "") {chooseFirst()}
         }

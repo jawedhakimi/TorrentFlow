@@ -130,6 +130,7 @@ struct FlowSettings:View {
             }.font(.callout)
         }
     }
+    @AppStorage("smartSearch") private var smartSearch=true
     @AppStorage("imdbRatings") private var imdbRatings=true
     var resources:some View {
         Form {
@@ -144,7 +145,8 @@ struct FlowSettings:View {
                 Link("IMDb non-commercial datasets",destination:URL(string:"https://developer.imdb.com/non-commercial-datasets/")!)
             }
             Section("Movie and TV search"){
-                Text("Cinemeta searches by default. These switches show extra search buttons. Each service receives your query only when you click its button.")
+                Toggle("Smart search · Include related topics",isOn:$smartSearch)
+                Text("Pixel matches plots and genres locally and searches Cinemeta for related words. The optional services below receive your query only when you click their buttons.").font(.caption)
                 Toggle("Wikidata · Movies and TV shows",isOn:$wiki)
                 Toggle("TVmaze · TV shows",isOn:$maze)
                 Link("TV data by TVmaze",destination:URL(string:"https://www.tvmaze.com/")!)
@@ -328,7 +330,7 @@ struct FlowSettings:View {
                     }.disabled(name.trimmingCharacters(in:.whitespaces).isEmpty || name.count>32 || name.contains(where:{"|/:".contains($0)}) || profiles.components(separatedBy:"|").contains(name))
                 }
                 Text("Each profile keeps its watch history on this Mac until you clear it. Downloads and settings are shared. Switching profiles closes playback.").font(.caption)
-                Toggle("Private viewing",isOn:$privacy)
+                Toggle("Private viewing",isOn:$privacy).onChange(of:privacy){_,_ in Task {await Shelf.shared.poll()}}
                 Text("Stops new playback records and hides history. Peers and metadata providers can still see network requests.").font(.caption)
                 Button("Clear viewing history…",role:.destructive){clear=true}
                 .confirmationDialog("Clear this profile’s history and watched marks?",isPresented:$clear){

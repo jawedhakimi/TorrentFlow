@@ -1,3 +1,4 @@
+import UserNotifications
 import SwiftUI
 @main struct FeatureCheck {
     @MainActor static func main() async throws {
@@ -59,6 +60,36 @@ import SwiftUI
         let unknown=Film(id:"none",name:"Unknown",type:"movie",poster:nil,background:nil,description:nil,releaseInfo:nil,imdbRating:nil,genres:nil)
         precondition(DiscoveryFilter().matches(unknown, []) && !filter.matches(unknown, ["English"]))
         precondition(!DiscoveryFilter(years: 2000...2021).matches(unknown, []))
+        let followed=Film(id:"tt1234567",name:"Show",type:"series",poster:nil,background:nil,description:nil,releaseInfo:nil,imdbRating:nil,genres:nil)
+        let nextRelease=Episode(season:3,number:4,name:"Upcoming",released:Date().addingTimeInterval(3600).ISO8601Format())
+        let alert=EpisodeAlert(followed,nextRelease,"Default")!
+        let requestForLater=alert.request(delayed:true)
+        precondition(requestForLater.trigger?.repeats==false)
+        let trigger=requestForLater.trigger as! UNTimeIntervalNotificationTrigger
+        precondition((3580...3601).contains(trigger.timeInterval))
+        let decodedAlert=EpisodeAlert(requestForLater.content.userInfo)
+        precondition(decodedAlert==alert && decodedAlert?.episode=="3:4" && decodedAlert?.show==followed.id)
+        precondition(EpisodeAlert([:])==nil)
+        let immediate=alert.request(delayed:false)
+        precondition(immediate.trigger==nil && immediate.identifier==requestForLater.identifier)
+        precondition(EpisodeAlert(immediate.content.userInfo)==alert)
+        print("Scheduled and immediate episode notification routes passed")
+        var bells=ShelfData()
+        bells.setBell(followed,on:true)
+        precondition(bells.notifies(followed) && bells.favorites.isEmpty && bells.checked?[followed.id] != nil)
+        bells.favorites=[followed]
+        bells.setFavoriteAlerts(true)
+        bells.setBell(followed,on:false)
+        precondition(!bells.notifies(followed) && bells.favorites.count==1)
+        bells=try JSONDecoder().decode(ShelfData.self,from:JSONEncoder().encode(bells))
+        precondition(!bells.notifies(followed))
+        bells.mutedSeries=nil
+        precondition(bells.notifies(followed))
+        bells.setFavoriteAlerts(false)
+        precondition(!bells.notifies(followed))
+        bells.setBell(followed,on:true)
+        bells=try JSONDecoder().decode(ShelfData.self,from:JSONEncoder().encode(bells))
+        precondition(bells.notifies(followed))
         let older=Film(id:"older",name:"Series",type:"series",poster:nil,background:nil,description:nil,releaseInfo:"1991–2004",imdbRating:nil,genres:nil)
         let range=DiscoveryFilter(years:1991...2021)
         let selected=[sample,unknown,older].filter { range.matches($0, []) }

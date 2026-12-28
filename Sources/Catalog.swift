@@ -674,3 +674,114 @@ actor IMDbRatings {
         return error==Z_OK && !scores.isEmpty ? scores:nil
     }
 }
+
+import NaturalLanguage
+
+// Search locally over summaries. Only Cinemeta receives expanded catalog terms.
+struct TopicQuery {
+    private static let groups=[
+        "cooking chef baking culinary kitchen recipe restaurant chefs bakery recipes cook cuisine",
+        "space astronaut galaxy spaceship interstellar astronauts spacecraft nasa",
+        "football soccer quarterback touchdown",
+        "racing motorsport racecar formula",
+        "horror haunted paranormal supernatural haunting",
+        "heist robbery thieves robberies",
+        "zombie undead zombies",
+        "detective investigation sleuth detectives",
+        "travel adventure tourism backpacking",
+        "robot robotics android robots cyborg",
+        "shark sharks jaws",
+        "music musician singer band musicians concert",
+        "survival wilderness stranded survivor",
+        "spy espionage undercover spies"
+    ].map{$0.split(separator:" ").map(String.init)}
+    static func words(_ text:String)->[String] {
+        text.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+            .split{!$0.isLetter && !$0.isNumber}.map(String.init)
+    }
+    let terms:[String]
+    let alternatives:[Set<String>]
+    let searches:[String]
+    init(_ text:String,embedding:NLEmbedding?=nil){
+        let ignored:Set<String>=["a","the","for","about","and","in","on","of","with","movies","films","tv","shows"]
+        let tokens=Self.words(text).filter{!ignored.contains($0)}
+        terms=tokens
+        var variants=[Set<String>]()
+        var extra=[String]()
+        for token in tokens.prefix(6){
+            let group=Self.groups.first{$0.contains(token)} ?? []
+            var related=Set(group)
+            if tokens.count==1 && !group.isEmpty {extra=Array(group.filter{$0 != token}.prefix(2))}
+            if token.count>=4,token.allSatisfy(\.isLetter),let embedding {
+                let near=embedding.neighbors(for:token,maximumCount:5).filter{$0.1<0.86 && $0.0.count>=4 && $0.0.allSatisfy(\.isLetter)}.map{$0.0}
+                related.formUnion(near)
+                if tokens.count==1 && group.isEmpty {extra=Array(near.prefix(1))}
+            }
+            related.insert(token)
+            variants.append(related)
+        }
+        alternatives=variants
+        searches=extra
+    }
+    var enabled:Bool { !terms.isEmpty && terms.count<=6 && terms.contains{$0.count>=3} }
+    func score(_ film:Film)->Int {
+        guard enabled else{return 0}
+        let title=Set(Self.words(film.name))
+        let genres=Set(Self.words((film.genres ?? []).joined(separator:" ")))
+        let plot=Self.words(film.description ?? "")
+        let body=Set(plot)
+        var points=0
+        for (term,options) in zip(terms,alternatives){
+            if title.contains(term){points+=12}
+            else if genres.contains(term){points+=10}
+            else if body.contains(term){points+=8}
+            else if !title.isDisjoint(with:options){points+=6}
+            else if !body.isDisjoint(with:options) || !genres.isDisjoint(with:options){points+=4}
+            else{return 0}
+        }
+        return points+min(5,plot.filter{word in alternatives.contains{$0.contains(word)}}.count)
+    }
+}
+
+actor TopicSearch {
+    static let shared=TopicSearch()
+    private lazy var embedding=NLEmbedding.wordEmbedding(for:.english)
+    private var pages=[String:[Film]]()
+    private var expires=Date.distantPast
+    func matches(_ text:String,kinds:[String],known:[Film]) async ->[Film] {
+        let query=TopicQuery(text,embedding:embedding)
+        guard query.enabled,!Task.isCancelled else{return []}
+        if Date()>=expires {pages.removeAll();expires=Date().addingTimeInterval(6*3600)}
+        var pool=known.filter{kinds.contains($0.type)}
+        for offset in [0,50,100] {
+            guard !Task.isCancelled else{return []}
+            await withTaskGroup(of:(String,[Film]).self){group in
+                for kind in kinds {
+                    let key=kind+String(offset)
+                    if let cached=pages[key]{pool+=cached;continue}
+                    group.addTask{(key,(try? await Catalog.listing(kind,"",skip:offset)) ?? [])}
+                }
+                for await (key,rows) in group where !rows.isEmpty {pages[key]=rows;pool+=rows}
+            }
+        }
+        await withTaskGroup(of:[Film].self){group in
+            for term in query.searches {
+                for kind in kinds {
+                    group.addTask{(try? await Catalog.listing(kind,term)) ?? []}
+                }
+            }
+            for await rows in group {pool+=rows}
+        }
+        guard !Task.isCancelled else{return []}
+        var ranked=[String:(Film,Int)]()
+        for film in pool where kinds.contains(film.type) {
+            let score=query.score(film)
+            if score>(ranked[film.id]?.1 ?? 0){ranked[film.id]=(film,score)}
+        }
+        return ranked.values.sorted{a,b in
+            if a.1 != b.1 {return a.1>b.1}
+            if a.0.popularity != b.0.popularity {return a.0.popularity>b.0.popularity}
+            return a.0.id<b.0.id
+        }.map{$0.0}
+    }
+}
