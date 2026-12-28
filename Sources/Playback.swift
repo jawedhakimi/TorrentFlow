@@ -1,17 +1,59 @@
 import Network
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
+
+// Keep the dashboard mounted so Back preserves the open show and scroll position.
+struct PlaybackSurface<Dashboard:View>:View {
+    @ObservedObject private var playback=Playback.shared
+    @ViewBuilder let dashboard:()->Dashboard
+    var body:some View {
+        let playing=playback.player != nil && !playback.docked
+        dashboard()
+            .frame(minWidth:playing ? 0:850,maxWidth:.infinity,minHeight:playing ? 0:520,maxHeight:.infinity)
+            .opacity(playing ? 0:1)
+            .disabled(playing)
+            .allowsHitTesting(!playing)
+            .accessibilityHidden(playing)
+            .overlay(alignment:.bottomTrailing) {
+                if let player=playback.player {
+                    EmbeddedPlayer(controller:player).id(ObjectIdentifier(player))
+                        .frame(width:playback.docked ? 426:nil,height:playback.docked ? 240:nil)
+                        .background(Color.black)
+                        .clipShape(RoundedRectangle(cornerRadius:playback.docked ? 12:0))
+                        .shadow(radius:playback.docked ? 15:0)
+                        .padding(playback.docked ? 16:0)
+                        .transition(.opacity)
+                }
+            }
+            .ignoresSafeArea(.container,edges:playing ? .top:[])
+            .background((playing ? Color.black:Color.clear).ignoresSafeArea())
+            .animation(.easeInOut(duration:0.18),value:playing)
+            .toolbarBackground(playing ? .hidden:.automatic,for:.windowToolbar)
+            .toolbar(playing ? .hidden:.automatic,for:.windowToolbar)
+    }
+}
+
+private struct EmbeddedPlayer:NSViewControllerRepresentable {
+    let controller:MoviePlayer
+    func makeNSViewController(context:Context)->MoviePlayer {controller}
+    func updateNSViewController(_ controller:MoviePlayer,context:Context){}
+    func sizeThatFits(_ proposal:ProposedViewSize,nsViewController:MoviePlayer,context:Context)->CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+}
 
 // One random, loopback-only URL per playback session. Neither the file
 // path nor the torrent ID is accepted from a network request.
-final class Playback: NSObject, NSWindowDelegate {
+final class Playback: NSObject, ObservableObject {
     static let shared = Playback()
     weak var library:Library?
     var sleepUntil:Date?
     private var listener:NWListener?
     private var clients:[NWConnection] = []
-    private var window:NSWindow?
-    private var player:MoviePlayer?
+    @Published var docked=false
+    @Published private(set) var player:MoviePlayer?
+    private var window:NSWindow? { player?.viewIfLoaded?.window }
     var position:Int {Int(player?.engine.time.intValue ?? 0)/1000}
     func command(_ action:String){
         guard let player else{return}
@@ -41,12 +83,13 @@ final class Playback: NSObject, NSWindowDelegate {
         timer=nil
         player?.stop()
         player=nil
-        window?.delegate=nil
-        window?.close()
-        window=nil
+        docked=false
         jobID=""
     }
-    func windowWillClose(_ notification:Notification){window=nil;stop()}
+    func returnToLibrary(){
+        stop()
+        library?.stopStream()
+    }
     func start(id:String,index:Int32,length:Int,ext:String,ready:@escaping(URL)->Void,fail:@escaping(String)->Void) throws {
         stop()
         jobID=id
@@ -149,6 +192,7 @@ final class Playback: NSObject, NSWindowDelegate {
             return
         }
         do {
+            let wasDocked=docked
             try start(id:job.id,index:Int32(values[0]),length:values[1],ext:URL(filePath:path).pathExtension.lowercased(),ready:{[weak self] url in
                 guard let self else{return}
                 let player=MoviePlayer()
@@ -158,22 +202,12 @@ final class Playback: NSObject, NSWindowDelegate {
                 player.fileSize=values[1]
                 player.configureHistory(WatchPoint(job:job,stats:stats,path:path,index:values[0],temporary:self.library?.stream?.id==job.id))
                 if self.library?.stream?.id==job.id,let lib=self.library,lib.pendingPosition>0 {
-                    player.resumeSeconds=lib.pendingPosition
+                    player.automaticResume(lib.pendingPosition)
                     lib.pendingPosition=0
                 }
-                if position>0 {player.resumeSeconds=position}
+                if position>0 {player.automaticResume(position)}
                 self.player=player
-                let w=NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:450),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-                self.window=w
-                w.isReleasedWhenClosed=false
-                w.title=stats.name
-                w.delegate=self
-                w.contentViewController=player
-                w.setContentSize(NSSize(width:900,height:540))
-                w.contentMinSize=NSSize(width:650,height:360)
-                w.collectionBehavior.insert(.fullScreenPrimary)
-                w.center()
-                w.makeKeyAndOrderFront(nil)
+                if wasDocked {player.dock(true)}
                 player.open(url)
             },fail:fail)
         }catch{fail(error.localizedDescription)}

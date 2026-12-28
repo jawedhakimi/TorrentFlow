@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import VLCKit
 @main struct ContinueCheck {
     static func main() throws {
@@ -10,8 +11,12 @@ import VLCKit
         let lib=Library()
         let playback=Playback.shared
         precondition(storage.lastPathComponent=="session-library")
+        let host=NSHostingController(rootView:PlaybackSurface {NavigationSplitView {Text("Sidebar")} detail:{Text("Dashboard").navigationTitle("Pixel")}})
+        let window=NSWindow(contentViewController:host)
+        window.makeKeyAndOrderFront(nil)
         func player()->MoviePlayer? {
-            app.windows.compactMap{$0.contentViewController as? MoviePlayer}.first{$0.view.window?.isVisible==true}
+            guard let current=playback.player,current.view.window === window else{return nil}
+            return current
         }
         func wait(_ seconds:Double,_ done:()->Bool){
             let limit=Date().addingTimeInterval(seconds)
@@ -30,6 +35,18 @@ import VLCKit
         let job=Transfer(source:CommandLine.arguments[1],folder:FileManager.default.currentDirectoryPath+"/out",fileIndex:1)
         lib.watch(job)
         wait(30){(player()?.engine.time.intValue ?? 0)>5500}
+        let embedded=player()!
+        embedded.dock(true)
+        wait(4){playback.docked && embedded.view.bounds.width<450}
+        embedded.dock(false)
+        wait(4){!playback.docked && embedded.view.bounds.width>600}
+        print("Picture in picture and full player share the dashboard")
+        let original=window.frame
+        embedded.miniPlayer()
+        wait(4){window.level == .floating && embedded.view.bounds.width<500 && embedded.view.bounds.width>300}
+        embedded.miniPlayer()
+        wait(4){window.level == .normal && window.frame.size==original.size && embedded.view.bounds.width>600}
+        print("Embedded mini player resized and restored")
         let second=Int(CommandLine.arguments[2])!
         let cache=lib.stream!.folder
         var adjacent=job
@@ -44,7 +61,11 @@ import VLCKit
         let first=ViewingHistory().items.first!
         print("Saved",first.seconds,first.index,first.episode as Any)
         precondition(first.seconds>=5 && first.magnet==job.source && first.episode=="1:1")
+        UserDefaults.standard.set(true,forKey:"askResume")
         lib.resumeVideo(first)
+        wait(10){player()?.isAwaitingResume==true}
+        player()!.confirmResume(true)
+        UserDefaults.standard.removeObject(forKey:"askResume")
         wait(15){(player()?.engine.time.intValue ?? 0)>1000}
         wait(3){(player()?.engine.time.intValue ?? 0)>=first.seconds*1000}
         precondition(lib.stream?.folder==cache)
@@ -103,7 +124,15 @@ import VLCKit
         precondition(player()?.fileIndex==Int32(second))
         precondition(ViewingHistory().progress.values.filter{$0.completed}.count==1)
         print("Manual skip, persisted completion and final episode checks passed")
-        playback.stop()
+        player()!.skipEpisode(previous:true)
+        wait(10){player()?.fileIndex==1 && (player()?.engine.time.intValue ?? 0)>500}
+        precondition(ViewingHistory().progress.values.filter{$0.completed}.count==1)
+        precondition(ViewingHistory().items.contains{$0.episode=="1:2"})
+        let previous=player()!
+        playback.returnToLibrary()
+        wait(3){previous.view.window==nil}
+        precondition(playback.player==nil && window.isVisible && window.contentViewController===host)
+        print("Previous episode, partial progress and single-window return passed")
         shutdownEngine()
     }
 }

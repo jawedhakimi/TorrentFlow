@@ -1,8 +1,10 @@
 import Foundation
+import zlib
 
 struct Film: Codable, Identifiable, Equatable {
     let id, name, type: String
-    let poster, background, description, releaseInfo, imdbRating: String?
+    let poster, background, description, releaseInfo: String?
+    var imdbRating: String?
     struct Trailer:Codable,Equatable {let ytId:String?}
     var cast, director: [String]?
     var runtime: String?
@@ -96,6 +98,19 @@ enum Catalog {
     }
     static let genres = ["Action","Adventure","Animation","Biography","Comedy","Crime","Documentary","Drama","Family","Fantasy","History","Horror","Mystery","Romance","Sci-Fi","Sport","Thriller","War","Western"]
     static let seriesGenres = ["Reality-TV","Talk-Show","Game-Show"]
+    static func latest(_ type:String) async throws ->[Film] {
+        struct Page:Decodable {let metas:[Film]}
+        let page=try await fetch(base+"/catalog/"+type+"/year.json",as:Page.self)
+        return newest(page.metas)
+    }
+    static func newest(_ films:[Film],now:Date=Date())->[Film] {
+        let today=now.ISO8601Format().prefix(10)
+        var seen=Set<String>()
+        return films.filter { film in
+            guard let date=film.released?.prefix(10),date.count==10,date<=today else{return false}
+            return seen.insert(film.id).inserted
+        }.sorted{($0.released ?? "") > ($1.released ?? "")}
+    }
     static func listing(_ type:String,_ search:String,genre:String="",skip:Int=0) async throws ->[Film] {
         struct Page:Decodable {let metas:[Film]}
         let q=search.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""
@@ -184,7 +199,10 @@ enum Catalog {
     static func details(_ film:Film) async throws ->Film {
         if film.id.hasPrefix("ia-"){return film}
         struct Item:Decodable {let meta:Film}
-        return try await fetch(base+"/meta/"+film.type+"/"+film.id+".json",as:Item.self).meta
+        var full=try await fetch(base+"/meta/"+film.type+"/"+film.id+".json",as:Item.self).meta
+        guard full.id==film.id else{throw URLError(.badServerResponse)}
+        if full.rating==nil {full.imdbRating=film.imdbRating}
+        return full
     }
     static func episodes(_ id:String) async throws ->[Episode] {
         struct Details:Decodable {struct Meta:Decodable{let videos:[Episode]?};let meta:Meta}
@@ -576,5 +594,83 @@ extension Episode {
         var seen=Set<String>()
         return rows.filter{$0.season>=0 && $0.number>=0 && seen.insert($0.id).inserted}
             .sorted{($0.season==0 ? Int.max:$0.season,$0.number)<($1.season==0 ? Int.max:$1.season,$1.number)}
+    }
+}
+
+// IMDb publishes a daily compressed table. Lookups stay local, including search results.
+actor IMDbRatings {
+    static let shared=IMDbRatings()
+    private typealias Index=[UInt32:UInt8] // numeric title ID -> tenths
+    private let file:URL
+    private var index=Index()
+    private var refresh=Date.distantPast
+    private var pending:Task<Index?,Never>?
+
+    init(file:URL=URL.cachesDirectory.appending(path:"app.torrentflow.mac/title.ratings.tsv.gz")){
+        self.file=file
+    }
+
+    func filling(_ film:Film) async ->Film {
+        guard film.rating==nil,film.imdbURL != nil,let id=UInt32(film.id.dropFirst(2)),
+              UserDefaults.standard.object(forKey:"imdbRatings") as? Bool != false else{return film}
+        let score:UInt8?
+        if let pending {
+            score=await pending.value?[id] ?? index[id]
+        } else {
+            await refreshIfNeeded()
+            score=index[id]
+        }
+        guard let score else{return film}
+        var rated=film
+        rated.imdbRating="\(score/10).\(score%10)"
+        return rated
+    }
+
+    private func refreshIfNeeded() async {
+        if Date()>=refresh {
+            let task=Task.detached(priority:.utility){[file] in await Self.load(file)}
+            pending=task
+            let result=await task.value
+            pending=nil
+            if let result {index=result}
+            let modified=(try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            refresh=max(Date().addingTimeInterval(3600),modified.addingTimeInterval(86400))
+        }
+    }
+
+    private static func load(_ file:URL) async ->Index? {
+        if let date=try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+           (-86400...0).contains(date.timeIntervalSinceNow),let cached=read(file){return cached}
+        do {
+            let url=URL(string:"https://datasets.imdbws.com/title.ratings.tsv.gz")!
+            let (tmp,response)=try await URLSession.shared.download(for:URLRequest(url:url,timeoutInterval:60))
+            defer {try? FileManager.default.removeItem(at:tmp)}
+            guard (response as? HTTPURLResponse)?.statusCode==200,let scores=read(tmp) else{return read(file)}
+            try? FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try? Data(contentsOf:tmp).write(to:file,options:.atomic)
+            return scores
+        } catch {return read(file)}
+    }
+
+    private static func read(_ url:URL)->Index? {
+        guard let stream=gzopen(url.path,"rb") else{return nil}
+        defer {gzclose(stream)}
+        let line=UnsafeMutablePointer<CChar>.allocate(capacity:128)
+        defer {line.deallocate()}
+        guard gzgets(stream,line,128) != nil,String(cString:line)=="tconst\taverageRating\tnumVotes\n" else{return nil}
+        var scores=Index(minimumCapacity:1_800_000)
+        while gzgets(stream,line,128) != nil {
+            guard line[0]==116,line[1]==116 else{return nil}
+            var end:UnsafeMutablePointer<CChar>?
+            let number=strtoul(line+2,&end,10)
+            guard let tab=end,tab.pointee==9,let id=UInt32(exactly:number) else{return nil}
+            let whole=strtoul(tab+1,&end,10)
+            guard let dot=end,whole<=10,dot[0]==46,(48...57).contains(dot[1]),dot[2]==9 else{return nil}
+            let score=UInt8(whole*10)+UInt8(dot[1]-48)
+            if (1...100).contains(score){scores[id]=score}
+        }
+        var error:Int32=0
+        gzerror(stream,&error)
+        return error==Z_OK && !scores.isEmpty ? scores:nil
     }
 }

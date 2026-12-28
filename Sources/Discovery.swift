@@ -56,7 +56,7 @@ struct DownloadedLibrary:View {
                                     OfflinePoster(film:job.film).frame(width:width,height:width*1.48).clipped()
                                     Image(systemName:"play.circle.fill").font(.largeTitle).shadow(radius:6)
                                 }.clipShape(PixelFrame())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).browseKey{play(job,s,path)}
                             Text(s.name).lineLimit(1).help(s.name)
                             if let film=job.film {
                                 Text(film.summary).font(.caption).lineLimit(2)
@@ -162,6 +162,7 @@ struct YearRangeSlider: View {
 
 struct FilterPanel:View {
     @Binding var filter:DiscoveryFilter
+    let resetExtras:()->Void
     var body:some View {
         VStack(alignment:.leading,spacing:12){
             Text("Filter loaded titles").font(.headline)
@@ -174,7 +175,7 @@ struct FilterPanel:View {
             Text("Minimum IMDb rating · "+String(format:"%.1f",filter.rating))
             Slider(value:$filter.rating,in:0...10,step:0.5)
             Text("Language lookup sends loaded IMDb IDs to Wikidata. Missing values are excluded when a filter is active.").font(.caption).foregroundStyle(.secondary)
-            Button("Reset filters"){filter=DiscoveryFilter()}
+            Button("Reset filters"){filter=DiscoveryFilter();resetExtras()}
         }.padding(18).frame(width:360)
     }
 }
@@ -349,11 +350,7 @@ struct SimilarTitles:View {
     let titles:[Film]
     let navigate:(Film)->Void
     var matches:[Film] {
-        let genres=Set(film.genres ?? [])
-        var seen=Set([film.id])
-        return titles.filter{seen.insert($0.id).inserted}
-            .map{($0,genres.intersection($0.genres ?? []).count)}
-            .filter{$0.1>0}.sorted{$0.1>$1.1}.prefix(10).map{$0.0}
+        Array(Shelf.shared.similar(film,in:titles).prefix(10))
     }
     var body:some View {
         if !matches.isEmpty {

@@ -4,7 +4,11 @@ actor PosterStore {
     static let shared=PosterStore()
     static let directory=storage.appending(path:"OfflinePosters")
     func poster(_ film:Film) async ->Data? {
-        guard film.id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil else{return nil}
+        guard film.id.range(of:"^tt[0-9]+$",options:.regularExpression) != nil else{
+            guard let url=film.poster.flatMap(URL.init(string:)),url.scheme=="https",
+                  let (data,_)=try? await URLSession.shared.data(from:url),data.count<=8_000_000 else{return nil}
+            return data
+        }
         let local=Self.directory.appending(path:film.id+".poster")
         if let data=try? Data(contentsOf:local) {return data}
         guard let url=film.poster.flatMap(URL.init(string:)),url.scheme=="https",
@@ -56,11 +60,62 @@ struct DiskItem:Identifiable,Equatable {
         }.sorted{$0.size>$1.size}
     }
 }
+struct CachedGroup:Identifiable {
+    let url:URL
+    let modified:Date
+    let size:Int
+    let names:[String]
+    var id:String {url.lastPathComponent}
+    static func scan()->[Self] {
+        let fm=FileManager.default
+        let keys:[URLResourceKey]=[.isSymbolicLinkKey,.isRegularFileKey,.fileAllocatedSizeKey]
+        var result=[Self]()
+        for dir in (try? fm.contentsOfDirectory(at:StreamCache.root,includingPropertiesForKeys:nil)) ?? [] {
+            guard let date=StreamCache.owned(dir),
+                  let files=fm.enumerator(at:dir,includingPropertiesForKeys:keys) else{continue}
+            var size=0,names=[String]()
+            for case let file as URL in files {
+                guard let info=try? file.resourceValues(forKeys:Set(keys)),info.isSymbolicLink==false else{files.skipDescendants();continue}
+                guard info.isRegularFile==true else{continue}
+                let amount=info.fileAllocatedSize ?? 0
+                size+=amount
+                if Stats.video(file.path) {names.append(file.lastPathComponent+" · "+bytes(amount))}
+            }
+            result.append(Self(url:dir,modified:date,size:size,names:names.sorted()))
+        }
+        return result.sorted{$0.modified<$1.modified}
+    }
+    func remove(protecting ids:Set<String>)->Bool {
+        guard !ids.contains(id),StreamCache.owned(url)==modified else{return false}
+        do {try FileManager.default.removeItem(at:url);return true}catch{return false}
+    }
+}
+
+extension Library {
+    var protectedCaches:Set<String> {
+        Set([stream,upcoming,saving].compactMap{$0}.map{URL(filePath:$0.folder).lastPathComponent})
+    }
+    func reclaimSpace(){
+        guard Preferences.defaults.object(forKey:"lowSpaceCleanup") as? Bool != false else{return}
+        let floor=2_147_483_648
+        guard let free=try? StreamCache.root.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,free<floor else{return}
+        Task { @MainActor in
+            let groups=await Task.detached(priority:.utility){CachedGroup.scan()}.value
+            for group in groups {
+                guard let available=try? StreamCache.root.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,available<floor else{break}
+                _=group.remove(protecting:protectedCaches)
+            }
+        }
+    }
+}
+
 struct StorageManager:View {
     @ObservedObject var lib:Library
     @Environment(\.dismiss) private var dismiss
     @ViewState private var items=[DiskItem]()
     @ViewState private var target:DiskItem?
+    @ViewState private var caches=[CachedGroup]()
+    @ViewState private var discard:CachedGroup?
     @ViewState private var error=""
     @ViewState private var revision=0
     @ViewState private var working=false
@@ -75,6 +130,21 @@ struct StorageManager:View {
             }
             Text("Allocated space per transfer. Shared files may be counted twice. Only completed, idle videos can be moved to Trash.").font(.caption)
             List {
+                Section("Temporary videos · "+bytes(caches.reduce(0){$0+$1.size})){
+                    if caches.isEmpty && !working {Text("No cached videos")}
+                    ForEach(caches){cache in
+                        HStack{
+                            VStack(alignment:.leading){
+                                Text(cache.names.isEmpty ? "Preparing video":cache.names.joined(separator:"\n")).lineLimit(4)
+                                Text(cache.modified.formatted()).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(bytes(cache.size))
+                            if lib.protectedCaches.contains(cache.id){Text("Active")}
+                            else {Button("Clear…"){discard=cache}}
+                        }
+                    }
+                }
                 if items.isEmpty && !working {Text("No saved transfers")}
                 ForEach(["Movies","TV series","Other"],id:\.self) { group in
                     let rows=items.filter{$0.group==group}
@@ -96,8 +166,8 @@ struct StorageManager:View {
                 LabeledContent("Temporary stream",value:bytes(lib.snapshots[stream.id]?.value("done") ?? 0))
                 Button("Stop and clear stream…"){target=DiskItem(id:stream.id,name:"Temporary stream",group:"Cache",files:[],size:0)}.disabled(lib.saving != nil)
             }
-            Button("Clean abandoned streams older than 24 hours"){
-                StreamCache.clean(excluding:lib.stream?.folder);error="Cache check complete."
+            Button("Clean expired caches"){
+                lib.cleanCache();revision+=1;error="Cache check complete."
             }
             if !error.isEmpty {Text(error).font(.caption)}
         }.padding(18).frame(width:580,height:460).background(Color(white:0.09))
@@ -105,7 +175,14 @@ struct StorageManager:View {
             working=true
             let jobs=lib.jobs,snapshots=lib.snapshots
             let result=await Task.detached{DiskItem.scan(jobs,snapshots)}.value
-            if !Task.isCancelled {items=result;working=false}
+            let records=await Task.detached{CachedGroup.scan()}.value
+            if !Task.isCancelled {items=result;caches=records;working=false}
+        }
+        .confirmationDialog("Clear this temporary download and any episodes in the same cache?",isPresented:Binding(get:{discard != nil},set:{if !$0 {discard=nil}}),presenting:discard){cache in
+            Button("Clear cache",role:.destructive){
+                if !cache.remove(protecting:lib.protectedCaches){error="The cache is active or changed."}
+                revision+=1
+            }
         }
         .sheet(item:$target){item in
             VStack(alignment:.leading,spacing:12) {
@@ -121,7 +198,7 @@ struct StorageManager:View {
                     Button(item.group=="Cache" ? "Stop and clear":"Move videos to Trash",role:.destructive){
                         target=nil
                         if item.group=="Cache" {
-                            if item.id==lib.stream?.id {lib.stopStream()}
+                            if item.id==lib.stream?.id {lib.stopStream(discard:true);revision+=1}
                         } else {remove(item)}
                     }
                 }

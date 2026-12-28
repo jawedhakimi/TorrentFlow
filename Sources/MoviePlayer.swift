@@ -54,19 +54,54 @@ final class MoviePlayer: NSViewController {
     private var preloading:Task<Void,Never>?
     private var didRemember=false
     private var previousSecond = -1
+    private let detector=SegmentDetector()
+    private var countedAt:TimeInterval?
+    private var unsavedSeconds=0.0
+    private var settings:ShowSettings {
+        guard !Preferences.privateMode,Preferences.defaults.object(forKey:"rememberShow") as? Bool != false,
+              let film=currentPoint?.film,film.type=="series" else{return ShowSettings()}
+        return Shelf.shared.data.showSettings?[film.id] ?? ShowSettings()
+    }
+    private func remember(_ update:(inout ShowSettings)->Void){
+        guard !Preferences.privateMode,Preferences.defaults.object(forKey:"rememberShow") as? Bool != false,
+              let film=currentPoint?.film,film.type=="series" else{return}
+        var all=Shelf.shared.data.showSettings ?? [:]
+        var value=all[film.id] ?? ShowSettings()
+        update(&value)
+        all[film.id]=value
+        Shelf.shared.data.showSettings=all
+    }
+    func dock(_ value:Bool){
+        Playback.shared.docked=value
+        controls.panel=nil;controls.mini=value;controls.reveal()
+    }
+    private func countTime(flush:Bool=false){
+        let now=ProcessInfo.processInfo.systemUptime
+        let tick=countedAt
+        countedAt=engine.isPlaying && !Preferences.privateMode && !flush ? now:nil
+        guard !Preferences.privateMode else{unsavedSeconds=0;return}
+        if let tick {unsavedSeconds+=min(1,now-tick)}
+        if unsavedSeconds>=30 || flush {
+            let total=Int(unsavedSeconds)
+            if total>0 {Shelf.shared.data.watchSeconds=(Shelf.shared.data.watchSeconds ?? 0)+total}
+            unsavedSeconds-=Double(total)
+        }
+    }
     private var originalFrame:NSRect?
+    private var originalMinimum=NSSize.zero
     private let controls=Controls()
     private var cues=[Cue]()
     private var captionTimer:Timer?
     private var monitor:Any?
     private let viewport=VideoViewport(frame:.zero)
     private var video:VLCVideoView {viewport.surface}
-    let engine = VLCMediaPlayer(options:["--no-play-and-pause",
+    let engine = VLCMediaPlayer(options:["--no-play-and-pause","--no-snapshot-preview","--no-osd",
         "--freetype-rel-fontsize=\(SubtitleSize.divisor(SubtitleSize.saved))"])
 
     func setSubtitleSize(_ percent:Int){
         let size=SubtitleSize.clamp(percent)
         controls.scale=size
+        remember{$0.size=size}
         UserDefaults.standard.set(size,forKey:SubtitleSize.key)
         applySubtitleSize()
     }
@@ -140,7 +175,10 @@ final class MoviePlayer: NSViewController {
 
     override func viewDidAppear(){
         super.viewDidAppear()
+        view.window?.makeFirstResponder(nil)
         view.window?.acceptsMouseMovedEvents=true
+        NotificationCenter.default.removeObserver(self,name:NSWindow.willCloseNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(hostClosing),name:NSWindow.willCloseNotification,object:view.window)
         syncWindow()
         let center=NotificationCenter.default
         for name in [NSWindow.didEnterFullScreenNotification,NSWindow.didExitFullScreenNotification] {
@@ -152,11 +190,16 @@ final class MoviePlayer: NSViewController {
         if let monitor {NSEvent.removeMonitor(monitor)}
         monitor=NSEvent.addLocalMonitorForEvents(matching:[.mouseMoved,.leftMouseDown,.leftMouseDragged,.rightMouseDown,.scrollWheel,.keyDown]){ [weak self] event in
             guard let self,let window=self.view.window,event.window===window else{return event}
+            if Playback.shared.docked && !self.view.bounds.contains(self.view.convert(event.locationInWindow,from:nil)){return event}
             self.restoreCursor()
             if event.type == .keyDown,window.isKeyWindow,window.attachedSheet==nil,
                !(window.firstResponder is NSTextView),self.handleShortcut(event) {return nil}
             return event
         }
+    }
+
+    @objc private func hostClosing(){
+        if Playback.shared.player === self {Playback.shared.returnToLibrary()}
     }
 
     func handleShortcut(_ event:NSEvent)->Bool {
@@ -166,11 +209,12 @@ final class MoviePlayer: NSViewController {
         case 124:forward()
         case 125:changeVolume(max(0,controls.volume-0.05))
         case 126:changeVolume(min(1,controls.volume+0.05))
-        case 53:
+        case 51,53:
             if event.isARepeat {return true}
             if nextVideo != nil {cancelNext()}
             else if controls.panel != nil {controls.panel=nil}
             else if isFullScreen {fullScreen()}
+            else if Playback.shared.player === self {Playback.shared.returnToLibrary()}
             else {return false}
         default:
             let key=Hotkeys.action(event.charactersIgnoringModifiers?.lowercased() ?? "")
@@ -216,7 +260,7 @@ final class MoviePlayer: NSViewController {
     }
 
     private func startIfReady(){
-        guard !started,let url=source else{return}
+        guard !started,!controls.asking,let url=source else{return}
         if fileSize>0 {
             // Request headers and tail metadata before starting VLC's HTTP timeout.
             guard let first=videoChunk(transferID,fileIndex,0,1) else {
@@ -286,8 +330,9 @@ final class MoviePlayer: NSViewController {
         c.duration=max(0,Int(engine.media?.length.intValue ?? 0)/1000)
         c.position=max(0,Double(engine.position))
         if finished {c.retry=false;c.message="Playback finished";c.hidden=false;return}
+        if c.asking {c.hidden=false;c.retry=false;c.message="";return}
         c.retry=stalled || engine.state == .error
-        c.hidden=c.playing && !c.retry && c.elapsed>0 && c.panel==nil && c.drag==nil && Date().timeIntervalSince(c.lastInput)>3
+        c.hidden=c.playing && !c.retry && c.elapsed>0 && c.panel==nil && c.drag==nil && Date().timeIntervalSince(c.lastInput)>(c.cinema ? 1:3)
         let job=library?.jobs.first{$0.id==transferID}
         let s=library?.snapshots[transferID] ?? Stats()
         c.stats=s
@@ -317,6 +362,10 @@ final class MoviePlayer: NSViewController {
     }
 
     func stop() {
+        detector.finish()
+        countTime(flush:true)
+        if originalFrame != nil {miniPlayer()}
+        NotificationCenter.default.removeObserver(self,name:NSWindow.willCloseNotification,object:nil)
         controls.party.leave()
         keys.stop()
         native.window?.close()
@@ -337,6 +386,7 @@ final class MoviePlayer: NSViewController {
         startIfReady()
         if engine.time.intValue != lastTime {lastTime=engine.time.intValue;changed=Date()}
         updateStatus()
+        countTime()
         updateHistory()
         enhancements()
         guard timer != nil else{return}
@@ -348,6 +398,7 @@ final class MoviePlayer: NSViewController {
         }
         guard started else {return}
         if !choseAudio && engine.isPlaying {
+            if settings.audio=="Off" {engine.currentAudioTrackIndex = -1;choseAudio=true;return}
             for (name,id) in zip(engine.audioTrackNames,engine.audioTrackIndexes) {
                 if let number=id as? NSNumber,number.intValue>=0,matchesTrack(String(describing:name),key:"audioLanguage"){
                     if engine.currentAudioTrackIndex != number.int32Value {engine.currentAudioTrackIndex=number.int32Value}
@@ -377,6 +428,7 @@ final class MoviePlayer: NSViewController {
     }
     @objc private func syncWindow(){
         controls.fullScreen=view.window?.styleMask.contains(.fullScreen) ?? false
+        if !controls.fullScreen {controls.cinema=false}
         controls.reveal()
         viewport.needsLayout=true
     }
@@ -413,6 +465,8 @@ final class MoviePlayer: NSViewController {
         if !audio && controls.language.isEmpty {controls.language=controls.languages.first ?? ""}
     }
     fileprivate func select(_ id:Int32,audio:Bool){
+        let name=controls.tracks.first{$0.id==id}?.label
+        remember{if audio {$0.audio=name}else{$0.captions=name}}
         if audio {choseAudio=true;engine.currentAudioTrackIndex=id}
 
         else {
@@ -464,6 +518,7 @@ fileprivate final class Controls: ObservableObject {
     let party=Party()
     @Published var hidden=false
     @Published var fullScreen=false
+    @Published var cinema=false
     @Published var fill=false
     @Published var playing=false
     @Published var muted=false
@@ -480,6 +535,7 @@ fileprivate final class Controls: ObservableObject {
     @Published var chapterName=""
     @Published var nextTitle:String?
     @Published var countdown=0
+    @Published var asking=false
     @Published var episodic=false
     @Published var lookingAhead=false
     @Published var message="Preparing video…"
@@ -544,7 +600,7 @@ struct PlayerShortcutList:View {
         return zip(Hotkeys.keys,Hotkeys.titles).map{(Hotkeys.label($0.0),$0.1)} + [
 
         ("←  /  →","Skip back or forward 10 seconds"),("↑  /  ↓","Raise or lower volume"),
-        ("Esc","Cancel countdown, close panel or exit full screen"),("?","Show or hide shortcuts")
+        ("Esc","Cancel countdown, close panel, exit full screen or return"),("?","Show or hide shortcuts")
     ]}
     var body:some View {
         Grid(alignment:.leading,horizontalSpacing:22,verticalSpacing:9){
@@ -621,19 +677,36 @@ fileprivate struct PlayerOverlay:View {
             Text(model.duration>0 ? time(model.duration):"--:--:--")
         }.monospacedDigit().font(.system(size:14)).foregroundStyle(.white.opacity(0.86))
     }
-    @ViewBuilder private var nextButton:some View {
-        if model.episodic {
-            icon(model.lookingAhead ? "hourglass":"forward.end.fill","Next episode · Mark current episode watched"){
-                model.owner?.skipEpisode()
-            }.disabled(model.lookingAhead)
+    private var navigation:some View {
+        HStack(spacing:10){
+            Button {Playback.shared.returnToLibrary()} label:{
+                Label("Back",systemImage:"chevron.left")
+            }.help("Return to Pixel (Esc)")
+            Spacer(minLength:4)
+        }.buttonStyle(.bordered).controlSize(model.mini ? .small:.large)
+        .font(.system(size:model.mini ? 11:13,weight:.semibold))
+        .padding(model.mini ? 6:20)
+        .background(LinearGradient(colors:[.black.opacity(0.82),.clear],startPoint:.top,endPoint:.bottom))
+        .frame(maxHeight:.infinity,alignment:.top)
+    }
+    private var episodeButtons:some View {
+        HStack(spacing:model.mini ? 6:10){
+            Button {model.owner?.skipEpisode(previous:true)} label:{
+                Label("Previous episode",systemImage:"backward.end.fill")
+            }
+            Button {model.owner?.skipEpisode()} label:{
+                Label("Next episode",systemImage:"forward.end.fill")
+            }
         }
+        .buttonStyle(.bordered).controlSize(model.mini ? .small:.large)
+        .font(.system(size:model.mini ? 11:13,weight:.semibold))
+        .disabled(model.lookingAhead)
     }
     private var buttons:some View {
         HStack(spacing:6){
             icon(model.playing ? "pause.fill":"play.fill",model.playing ? "Pause (Space)":"Play (Space)"){model.owner?.toggle()}
             icon("gobackward.10","Back 10 seconds (←)"){model.owner?.back()}
             icon("goforward.10","Forward 10 seconds (→)"){model.owner?.forward()}
-            nextButton
             icon(model.muted || model.volume==0 ? "speaker.slash.fill":"speaker.wave.2.fill",model.muted ? "Unmute (M)":"Mute (M)"){model.owner?.mute()}
             slider(model.muted ? 0:model.volume,volume:true).frame(width:68).padding(.horizontal,6)
             Spacer(minLength:8)
@@ -743,6 +816,12 @@ fileprivate struct PlayerOverlay:View {
                 metric("Completed",String(format:"%.2f%%",model.completed*100))
             }
             Text("Seeds \(model.stats.value("seeds"))    ↑ "+bytes(model.stats.value("up"))+"/s").foregroundStyle(.secondary)
+            if let player=model.owner,model.duration>0 {
+                let need=Int(Double(player.fileSize)*model.speed/Double(model.duration))
+                Text("Playback needs about "+bytes(need)+"/s · "+(model.completed>=1 ? "Fully cached":model.stats.value("down")<need ? "Below playback rate":"Keeping up"))
+                Text("Read-ahead · "+String(Preferences.buffer(speed:model.stats.value("down"),length:player.fileSize,duration:model.duration))+" MiB")
+                if !model.message.isEmpty {Text(model.message).font(.caption)}
+            }
             Text("Info hash").foregroundStyle(.secondary)
             HStack{
                 Text(model.hash).font(.system(size:12,design:.monospaced)).textSelection(.enabled).lineLimit(2)
@@ -768,6 +847,12 @@ fileprivate struct PlayerOverlay:View {
         case .more:
             ScrollView {
             VStack(alignment:.leading,spacing:9){
+            more("pip.enter","Picture in picture · Browse Pixel"){model.owner?.dock(true)}
+            more("moon",model.cinema ? "Leave cinema mode":"Cinema mode"){
+                model.panel=nil;model.cinema.toggle()
+                if model.fullScreen != model.cinema {model.owner?.fullScreen()}
+                model.lastInput=Date.distantPast
+            }
             more("rectangle.inset.bottomright.filled","Floating mini player"){model.owner?.miniPlayer()}.disabled(model.fullScreen)
             more("person.2","Watch Party…"){
                 model.party.owner=model.owner
@@ -824,13 +909,13 @@ fileprivate struct PlayerOverlay:View {
                         .foregroundStyle(CaptionStyle.colors[tint] ?? Color.white)
                         .padding(4).background(.black.opacity(opacity),in:PixelFrame())
                         .multilineTextAlignment(.center).shadow(color:.black,radius:2).shadow(color:.black,radius:2)
-                        .padding(.horizontal,18).padding(.bottom,max(model.hidden ? 0:108,geo.size.height*Double(model.lift)/100))
+                        .padding(.horizontal,18).padding(.bottom,max(model.hidden ? 0:(model.episodic ? 152:108),geo.size.height*Double(model.lift)/100))
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
                 }.allowsHitTesting(false)
             }
-            if let end=model.chapterEnd,!model.mini {
+            if let end=model.chapterEnd,!model.mini,!model.cinema || !model.hidden {
                 Button("Skip "+model.chapterName){model.owner?.seek(Double(end)/Double(max(1,model.duration)))}
-                    .controlSize(.large).padding(.bottom,120).padding(.trailing,24).zIndex(2)
+                    .controlSize(.large).padding(.bottom,model.episodic && !model.hidden ? 164:120).padding(.trailing,24).zIndex(2)
             }
             Group{
             GeometryReader{geo in
@@ -842,10 +927,16 @@ fileprivate struct PlayerOverlay:View {
                 }
                 .onTapGesture{model.panel=nil;model.reveal()}
             }
+            navigation
             LinearGradient(colors:[.clear,.black.opacity(0.84),.black.opacity(0.98)],startPoint:.top,endPoint:.bottom)
                 .frame(height:158).allowsHitTesting(false)
             VStack(alignment:.trailing,spacing:7){
-                if let title=model.nextTitle {
+                if model.asking {
+                    HStack {
+                        Button("Start over"){model.owner?.confirmResume(false)}
+                        Button("Resume at "+time(model.owner?.resumeSeconds ?? 0)){model.owner?.confirmResume(true)}.buttonStyle(.borderedProminent)
+                    }.padding().background(.black.opacity(0.85),in:PixelFrame())
+                } else if let title=model.nextTitle {
                     HStack(spacing:14){
                         VStack(alignment:.leading,spacing:4){
                             Text("Up next in \(model.countdown)s").foregroundStyle(highlightInk).font(.headline).monospacedDigit()
@@ -863,13 +954,13 @@ fileprivate struct PlayerOverlay:View {
                         if model.retry {Button("Retry"){model.owner?.retry()}.buttonStyle(.bordered)}
                     }.padding(.horizontal,12).padding(.vertical,7).background(.black.opacity(0.68),in:PixelFrame())
                 }
+                if model.episodic {episodeButtons}
                 timeline.fixedSize(horizontal:false,vertical:true)
                 if model.mini {
                     HStack {
                         icon(model.playing ? "pause.fill":"play.fill","Play / pause"){model.owner?.toggle()}
                         icon("gobackward.10","Back 10 seconds"){model.owner?.back()}
                         icon("goforward.10","Forward 10 seconds"){model.owner?.forward()}
-                        nextButton
                         Spacer()
                         Button("Restore"){model.owner?.miniPlayer()}
                     }
@@ -923,6 +1014,7 @@ fileprivate struct EpisodeRow:Identifiable {
 extension MoviePlayer {
     fileprivate func setRate(_ rate:Double){
         controls.speed=rate
+        remember{$0.speed=rate}
         engine.rate=Float(rate)
     }
     fileprivate func delay(audio:Bool,step:Int){
@@ -1167,12 +1259,27 @@ extension MoviePlayer {
         currentPoint=point
         controls.episodic=point.episode != nil && point.film?.type != "movie"
         if Preferences.privateMode {return}
+        if let film=point.film,let episode=point.episode {detector.start(film:film,episode:episode)}
+        if let speed=settings.speed {controls.speed=max(0.5,min(4,speed))}
+        if let size=settings.size {controls.scale=SubtitleSize.clamp(size)}
         resumeSeconds=history.items.first{$0.id==point.id}?.seconds ?? 0
         if resumeSeconds==0 {
             resumeSeconds=history.items.first{$0.historyKey==point.historyKey}?.seconds ?? 0
         }
+        if resumeSeconds==0,let saved=history.status(point.historyKey),!saved.completed {resumeSeconds=saved.seconds}
+        controls.asking=resumeSeconds>0 && Preferences.defaults.bool(forKey:"askResume")
     }
 
+    func automaticResume(_ seconds:Int){
+        controls.asking=false;resumeSeconds=seconds
+    }
+    var isAwaitingResume:Bool {controls.asking}
+    func confirmResume(_ resume:Bool){
+        if !resume {resumeSeconds=0}
+        controls.asking=false
+        changed=Date()
+        startIfReady()
+    }
     private func savePosition(force:Bool=false){
         guard var point=currentPoint,!finished,resumeSeconds==0 else{return}
         let elapsed=Int(engine.time.intValue)/1000
@@ -1225,28 +1332,28 @@ extension MoviePlayer {
         restoreCursor()
     }
 
-    func skipEpisode(){
+    func skipEpisode(previous:Bool=false){
         guard let point=currentPoint,let episode=point.episode,controls.episodic,!controls.lookingAhead else{return}
-        if nextVideo != nil {playNext();return}
+        if !previous,nextVideo != nil {playNext();return}
         cancelNext()
         presentEpisodes()
         let rows=controls.rows.filter{!$0.active && $0.available}
         controls.lookingAhead=true
-        let cached=prepared
+        let cached=previous ? nil:prepared
         nextTask=Task { @MainActor [weak self] in
             var choice=cached
-            if choice==nil {choice=await MoviePlayer.nextEpisode(point,episode,rows,manual:true)}
+            if choice==nil {choice=await MoviePlayer.nextEpisode(point,episode,rows,manual:true,previous:previous)}
             guard !Task.isCancelled,let self else{return}
             self.controls.lookingAhead=false
             guard let choice else{
-                self.controls.show(.episodes)
-                self.controls.notice="No playable next episode found."
+                if self.controls.panel != .episodes {self.controls.show(.episodes)}
+                self.controls.notice=previous ? "No playable previous episode found." : "No playable next episode found."
                 self.controls.hidden=false
                 return
             }
             if !self.finished {
                 if self.engine.isPlaying {self.engine.pause()}
-                self.markFinished(point)
+                if previous {self.savePosition(force:true)} else {self.markFinished(point)}
             }
             self.nextVideo=choice
             self.playNext()
@@ -1264,16 +1371,17 @@ extension MoviePlayer {
         }
     }
 
-    @MainActor private static func nextEpisode(_ point:WatchPoint,_ episode:String,_ rows:[EpisodeRow],manual:Bool=false) async ->NextVideo? {
+    @MainActor private static func nextEpisode(_ point:WatchPoint,_ episode:String,_ rows:[EpisodeRow],manual:Bool=false,previous:Bool=false) async ->NextVideo? {
         let parts=episode.split(separator:":").compactMap{Int($0)}
         guard parts.count==2,parts[0]>0 else{return nil}
-        let following="\(parts[0]):\(parts[1]+1)"
+        let step=previous ? -1:1
+        let following="\(parts[0]):\(parts[1]+step)"
         if let row=rows.first(where:{$0.episodeID==following}) {return .local(row)}
         guard let film=point.film,film.type=="series",
               let episodes=try? await Catalog.episodes(film.id),!Task.isCancelled else{return nil}
         let ordered=episodes.filter{$0.season>0 && $0.number>0}.sorted{($0.season,$0.number)<($1.season,$1.number)}
-        guard let current=ordered.firstIndex(where:{$0.id==episode}),current+1<ordered.count else{return nil}
-        let next=ordered[current+1]
+        guard let current=ordered.firstIndex(where:{$0.id==episode}),ordered.indices.contains(current+step) else{return nil}
+        let next=ordered[current+step]
         if let row=rows.first(where:{$0.episodeID==next.id}) {return .local(row)}
         guard (Shelf.date(next.released) ?? .distantPast)<=Date(),
               manual || point.magnet != nil || Preferences.prefetch else{return nil}
@@ -1330,6 +1438,12 @@ extension MoviePlayer {
 
 extension MoviePlayer {
     private func matchesTrack(_ name:String,key:String)->Bool {
+        let preferred=key=="audioLanguage" ? settings.audio:settings.captions
+        if let preferred,preferred==name || preferred==Track(name,id:0).label {return true}
+        if let preferred,preferred != "Off" {
+            let names=key=="audioLanguage" ? engine.audioTrackNames:engine.videoSubTitlesNames
+            if names.contains(where:{Track(String(describing:$0),id:0).label==preferred}) {return false}
+        }
         let lang=UserDefaults.standard.string(forKey:key) ?? "English"
         if lang=="English" {return Release.isEnglish(name)}
         return name.localizedCaseInsensitiveContains(lang)
@@ -1345,6 +1459,7 @@ extension MoviePlayer {
     }
     private func enhancements(){
         let c=controls
+        if c.asking {return}
         if let end=c.sleepUntil,end<=Date(){
             c.sleepUntil=nil
             c.party.leave()
@@ -1357,7 +1472,7 @@ extension MoviePlayer {
             library?.fallbackFrom(transferID,seconds:max(resumeSeconds,max(lastPlayed,c.elapsed)))
         }
         if !choseSub && engine.isPlaying {
-            let language=UserDefaults.standard.string(forKey:"subtitleLanguage") ?? "English"
+            let language=settings.captions ?? UserDefaults.standard.string(forKey:"subtitleLanguage") ?? "English"
             if language=="Off" {engine.currentVideoSubTitleIndex = -1;choseSub=true}
             else if language != "Source default" {
                 for (name,id) in zip(engine.videoSubTitlesNames,engine.videoSubTitlesIndexes) {
@@ -1378,6 +1493,10 @@ extension MoviePlayer {
             readAheadMB(Int32(Preferences.buffer(speed:c.stats.value("down"),length:fileSize,duration:c.duration)))
         }
         c.chapterEnd=nil
+        detector.sample(engine,time:c.elapsed,duration:c.duration)
+        if detector.skipUntil>c.elapsed {
+            c.chapterEnd=detector.skipUntil;c.chapterName=c.elapsed<240 ? "intro":"credits"
+        }
         if let chapters=engine.chapterDescriptions(ofTitle:-1) as? [[String:Any]] {
             for chapter in chapters {
                 guard let name=chapter[VLCChapterDescriptionName] as? String,
@@ -1432,17 +1551,19 @@ extension MoviePlayer {
         return "Following host"
     }
     func miniPlayer() {
+        if Playback.shared.docked {dock(false);return}
         guard let window=view.window,!window.styleMask.contains(.fullScreen) else{return}
         controls.panel=nil
         controls.reveal()
         if let frame=originalFrame {
             window.level = .normal
-            window.contentMinSize=NSSize(width:650,height:360)
+            window.contentMinSize=originalMinimum
             window.setFrame(frame,display:true)
             controls.mini=false
             originalFrame=nil
         } else {
             originalFrame=window.frame
+            originalMinimum=window.contentMinSize
             controls.mini=true
             window.level = .floating
             window.contentMinSize=NSSize(width:340,height:200)

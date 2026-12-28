@@ -16,6 +16,11 @@ final class Releases {
 }
 struct FlowSettings:View {
     @ObservedObject var lib:Library
+    @AppStorage("lowSpaceCleanup") var lowSpaceCleanup=true
+    @AppStorage("askResume") var askResume=false
+    @AppStorage("rememberShow") var rememberShow=true
+    @AppStorage("detectSegments") var detectSegments=true
+    @AppStorage("favorPlayback") var favorPlayback=true
     @AppStorage("quality") var quality="Auto"
     @AppStorage("fallback") var fallback=true
     @AppStorage("prefetch") var prefetch=true
@@ -40,6 +45,7 @@ struct FlowSettings:View {
     @ViewState private var name=""
     @ViewState private var notice=""
     @ViewState private var clear=false
+    @ViewState private var downloads=Releases.shared.updater?.updater.automaticallyDownloadsUpdates ?? false
     @ViewState private var automatic=Releases.shared.updater?.updater.automaticallyChecksForUpdates ?? false
     @AppStorage(SubtitleSize.key) private var captionSize=SubtitleSize.standard
     @AppStorage("manifest2") private var manifest=Catalog.standard
@@ -124,12 +130,18 @@ struct FlowSettings:View {
             }.font(.callout)
         }
     }
+    @AppStorage("imdbRatings") private var imdbRatings=true
     var resources:some View {
         Form {
             Section("Open films & TV"){
                 Toggle("Internet Archive · Public-domain films and classic TV",isOn:$archiveEnabled)
                 Toggle("WebTorrent · Blender open movies",isOn:$shortsEnabled)
-                Text("Select Open films & TV in Discover, Movies or TV Shows. Archive rights are uploader-supplied. Check the original listing before sharing.").font(.caption)
+                Text("Select Open films & TV only in the filter menu on Discover, Movies or TV Shows. Archive rights are uploader-supplied. Check the original listing before sharing.").font(.caption)
+            }
+            Section("IMDb ratings"){
+                Toggle("Fill missing ratings from IMDb",isOn:$imdbRatings)
+                Text("For personal, non-commercial use. Pixel downloads the ratings table at most once a day and looks up titles locally.").font(.caption)
+                Link("IMDb non-commercial datasets",destination:URL(string:"https://developer.imdb.com/non-commercial-datasets/")!)
             }
             Section("Movie and TV search"){
                 Text("Cinemeta searches by default. These switches show extra search buttons. Each service receives your query only when you click its button.")
@@ -205,6 +217,15 @@ struct FlowSettings:View {
                 }
                 Text("Use trusted public Stremio torrent add-ons without credentials. All configured sources receive title or episode IDs. Peers see your IP address. Cinemeta receives searches. Wikidata receives the title when you choose Search Wikidata.").font(.caption)
             }
+            Section("Player"){
+                Toggle("Ask before resuming a video",isOn:$askResume)
+                Toggle("Remember speed, audio and captions per show",isOn:$rememberShow)
+                Button("Reset per-show preferences"){Shelf.shared.data.showSettings=nil}
+                Toggle("Detect recurring openings and credits",isOn:$detectSegments)
+                Text("Pixel compares small visual fingerprints on this Mac. Matching scenes offer a skip button.").font(.caption)
+                Toggle("Prioritize playback over background downloads",isOn:$favorPlayback)
+                    .onChange(of:favorPlayback){_,_ in lib.prioritize(lib.priorityID)}
+            }
             Section("Smart Pick"){
                 Picker("Preferred resolution",selection:$quality){ForEach(["Auto","720p","1080p","4K"],id:\.self){Text($0)}}
                 Toggle("Try another English source if streaming stalls",isOn:$fallback)
@@ -260,6 +281,7 @@ struct FlowSettings:View {
                 if !lib.blocked.isEmpty {Text(lib.blocked).foregroundStyle(.white)}
             }
             Section("Storage"){
+                Toggle("Clear oldest idle video caches below 2 GB free",isOn:$lowSpaceCleanup)
                 Button("Manage storage…"){managing=true}.sheet(isPresented:$managing){StorageManager(lib:lib)}
                 LabeledContent("Saved transfer data",value:bytes(lib.jobs.reduce(0){$0+(lib.snapshots[$1.id]?.value("done") ?? 0)}))
                 LabeledContent("Active stream",value:bytes(lib.stream.flatMap{lib.snapshots[$0.id]?.value("done")} ?? 0))
@@ -289,12 +311,14 @@ struct FlowSettings:View {
         Playback.shared.stop()
         lib.stopStream()
         profile=next
+        ProfileSync.shared.note="";ProfileSync.shared.conflict=false
         Shelf.shared.reload()
         ViewingHistory.shared.reload()
         Task {await Shelf.shared.poll()}
     }
     var personal:some View {
         Form {
+            ProfileTools()
             Section("Local profiles"){
                 Picker("Active profile",selection:Binding(get:{profile},set:selectProfile)){ForEach(profiles.components(separatedBy:"|"),id:\.self){Text($0)}}
                 HStack{
@@ -319,6 +343,7 @@ struct FlowSettings:View {
     }
     var bindings:some View {
         Form{
+            Section("Browsing"){BrowseHelp()}
             Section("Choose a key to swap assignments"){
                 ForEach(keys.indices,id:\.self){i in
                     Picker(Hotkeys.titles[i],selection:Binding(get:{keys[i]},set:{key in
@@ -337,6 +362,8 @@ struct FlowSettings:View {
             Section("Pixel "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")){
                 if let updater=Releases.shared.updater {
                     Toggle("Automatically check for updates",isOn:$automatic).onChange(of:automatic){_,value in updater.updater.automaticallyChecksForUpdates=value}
+                    Toggle("Automatically download signed updates",isOn:$downloads)
+                        .disabled(!automatic).onChange(of:downloads){_,value in updater.updater.automaticallyDownloadsUpdates=value}
                     Button("Check for updates"){updater.checkForUpdates(nil)}
                 }else{Text("This build has no signed Sparkle feed. Automatic updates are unavailable.")}
                 Link("View GitHub releases",destination:URL(string:"https://github.com/jawedhakimi/TorrentFlow/releases")!)

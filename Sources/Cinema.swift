@@ -1,7 +1,32 @@
 import SwiftUI
 
+struct PixelSearch:View {
+    @Binding var query:String
+    @FocusState private var focused:Bool
+    var body:some View {
+        HStack(spacing:8){
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search",text:$query).textFieldStyle(.plain).focused($focused)
+                .onSubmit {focused=false}
+                .onExitCommand {if query.isEmpty {focused=false}else{query=""}}
+            if !query.isEmpty {
+                Button{query="";focused=true}label:{Image(systemName:"xmark.circle.fill")}
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }.padding(.horizontal,12).frame(minWidth:140,idealWidth:320,maxWidth:360).frame(height:32)
+        .background(.white.opacity(focused ? 0.13:0.07),in:Capsule())
+        .contentShape(Capsule()).onTapGesture{focused=true}
+        .background {
+            Button("Find"){focused=true}.keyboardShortcut("f",modifiers:.command)
+                .frame(width:0,height:0).opacity(0).accessibilityHidden(true)
+        }
+    }
+}
+
 struct Cinema:View {
-    let page,query,folder:String
+    let page:String
+    @Binding var query:String
+    let folder:String
     let watch:(Transfer,[Alternate])->Void
     let resume:(WatchPoint)->Void
     let season:([Transfer])->Void
@@ -23,6 +48,7 @@ struct Cinema:View {
     @AppStorage("privateViewing") private var privacy=false
     @ViewState private var filters=DiscoveryFilter()
     @ViewState private var filtering=false
+    @ViewState private var sorting=false
     @ViewState private var languages=[String:[String]]()
     @ViewState private var languageIssue=""
     @ViewState private var collection="Favorites"
@@ -31,7 +57,12 @@ struct Cinema:View {
     var personal:Bool {["Collections","History","Watch Later","Calendar"].contains(page)}
 
     @AppStorage("catalogOrder") private var order=CatalogOrder.standard
-    @ViewState private var selected:Film?
+    @ViewState private var selected:Film? { didSet {if selected?.id != episodeLink?.film {episodeLink=nil}} }
+    @ViewState private var episodeLink:(film:String,episode:String)?
+    private func chooseEpisode(_ film:Film,_ episode:Episode){
+        episodeLink=(film.id,episode.id)
+        selected=film
+    }
     var search:String {query.trimmingCharacters(in:.whitespacesAndNewlines)}
     var genres:[String] {Catalog.genres + (page=="Movies" ? [] : Catalog.seriesGenres)}
     var activeGenre:String {genres.contains(genre) && (search.isEmpty || page=="Watch Later") ? genre : ""}
@@ -40,16 +71,22 @@ struct Cinema:View {
     @ViewState private var busy=false
     @ViewState private var retry=0
     @AppStorage("posterWidth") private var width=146.0
+    @AppStorage("hoverTrailers") private var clips=false
     @AppStorage("hoverPreview") private var hover=true
     @ViewState private var hovering:String?
     @ViewState private var preview:String?
     @ViewState private var attempts=0
     @ViewState private var translating=false
     @ObservedObject private var history=ViewingHistory.shared
+    @ViewState private var latestMovies:[Film]=[]
+    @ViewState private var latestShows:[Film]=[]
     @ViewState private var details:[String:Film]=[:]
     func enrich(_ f:Film) async {
         guard f.rating==nil,details[f.id]==nil,f.imdbURL != nil else{return}
-        if let full=try? await Catalog.details(f),full.id==f.id {details[f.id]=full}
+        let full=(try? await Catalog.details(f)) ?? f
+        guard !Task.isCancelled else{return}
+        let rated=await IMDbRatings.shared.filling(full)
+        if !Task.isCancelled {details[f.id]=rated}
     }
     var saved:[Film] { (try? JSONDecoder().decode([Film].self,from:stored)) ?? [] }
     var list:[Film] {
@@ -83,7 +120,59 @@ struct Cinema:View {
         if marked(f){items.removeAll{$0.id==f.id}}else{items.insert(f,at:0)}
         if let data=try? JSONEncoder().encode(items){stored=data}
     }
-    var body:some View {
+    private var catalogControls:some View {
+        HStack(spacing:8){
+            PixelSearch(query:$query)
+            Button{filtering.toggle()}label:{
+                PixelGlyph("filter").frame(width:32,height:32)
+                    .background(filters.active || !activeGenre.isEmpty || openOnly ? Color.white:Color.clear,in:PixelFrame())
+                    .foregroundStyle(filters.active || !activeGenre.isEmpty || openOnly ? Color.black:Color.white)
+            }.buttonStyle(.plain).accessibilityLabel("Filter").help("Filter titles")
+            .popover(isPresented:$filtering){
+                VStack(spacing:0){
+                    VStack(alignment:.leading,spacing:10){
+                        if ["Movies","TV Shows","Discover"].contains(page) && (archiveEnabled || (shortsEnabled && page != "TV Shows") || openOnly) {
+                            Toggle("Open films & TV only",isOn:$openOnly).onChange(of:openOnly){_,_ in genre=""}
+                        }
+                        if !openOnly && (search.isEmpty || page=="Watch Later") {
+                            Picker("Genre",selection:Binding(get:{activeGenre},set:{genre=$0})){
+                                Text("All genres").tag("")
+                                ForEach(genres,id:\.self){Text($0)}
+                            }
+                        }
+                    }.padding(.horizontal,18).padding(.top,16)
+                    FilterPanel(filter:$filters){genre="";openOnly=false}
+                }.frame(width:360)
+            }
+            Button{sorting.toggle()}label:{
+                PixelGlyph("sort").frame(width:32,height:32)
+                    .foregroundStyle(sorting ? Color.black:Color.white)
+                    .background(sorting ? Color.white:Color.white.opacity(0.10),in:PixelFrame())
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).fixedSize().layoutPriority(1)
+            .accessibilityLabel("Sort by").accessibilityValue(order.rawValue).help("Sort by · "+order.rawValue)
+            .popover(isPresented:$sorting){
+                VStack(alignment:.leading,spacing:4){
+                    Text("Sort by").font(.headline).padding(8)
+                    ForEach(CatalogOrder.allCases,id:\.self){option in
+                        Button{
+                            order=option
+                            sorting=false
+                        }label:{
+                            HStack{
+                                Text(option.rawValue)
+                                Spacer()
+                                if order==option {PixelGlyph("checkmark",size:14)}
+                            }.padding(8).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        .accessibilityAddTraits(order==option ? .isSelected:[])
+                    }
+                }.padding(8).frame(width:240)
+            }
+        }
+    }
+
+    @ViewBuilder private var catalogPage:some View {
         let ordered=Catalog.exactFirst(order.sorted(list,details:details),query:search)
         VStack(spacing:0){
             if page=="Calendar" {
@@ -95,30 +184,6 @@ struct Cinema:View {
                     Text(search.isEmpty ? page : "Search results").lineLimit(1)
                 }
                 Spacer()
-                if ["Movies","TV Shows","Discover"].contains(page) && (archiveEnabled || (shortsEnabled && page != "TV Shows") || openOnly) {
-                    Button{
-                        openOnly.toggle();genre=""
-                    }label:{
-                        ViewThatFits(in:.horizontal){
-                            Text(openOnly ? "All titles":"Open films & TV").fixedSize()
-                            Image(systemName:openOnly ? "square.grid.2x2":"film.stack")
-                        }
-                    }.help(openOnly ? "All titles":"Open films & TV")
-                }
-                if !openOnly && (search.isEmpty || page=="Watch Later") {
-                    Picker("Genre",selection:Binding(get:{activeGenre},set:{genre=$0})){
-                        Text("All genres").tag("")
-                        ForEach(genres,id:\.self){Text($0)}
-                    }.labelsHidden().frame(width:138)
-                }
-                Picker("Sort by",selection:$order){
-                    ForEach(CatalogOrder.allCases,id:\.self){option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }.labelsHidden().frame(width:177).help("Sort loaded titles. New pages are merged into this order.")
-                Button{filtering.toggle()}label:{PixelGlyph("filter").padding(2).background(filters.active ? Color.white:Color.clear).foregroundStyle(filters.active ? Color.black:Color.white)}
-                    .help("Advanced filters").popover(isPresented:$filtering){FilterPanel(filter:$filters)}
-                SettingsLink {PixelGlyph("gear")}.help("Settings")
             }.padding(.horizontal,22).padding(.vertical,14)
             if openOnly && !personal && page != "Upcoming" {
                 HStack{
@@ -130,7 +195,13 @@ struct Cinema:View {
                 HStack{
                     Group {
                         if archiveEnabled {Button("Archive"){lookup=key+["Archive",UUID().uuidString]}}
-                        if wiki {Button("Search Wikidata"){lookup=key+["Wikidata",UUID().uuidString]}}
+                        if wiki {
+                            Menu("Search Wikidata"){
+                                ForEach(["Wikidata","Actor","Director","Keyword"],id:\.self){mode in
+                                    Button(mode=="Wikidata" ? "Title":mode){lookup=key+[mode,UUID().uuidString]}
+                                }
+                            }.fixedSize()
+                        }
                         if maze && page != "Movies" {Button("Search TVmaze"){lookup=key+["TVmaze",UUID().uuidString]}}
                         if !addon.isEmpty {Button("Search catalog"){lookup=key+["Catalog",UUID().uuidString]}.help(addon)}
                     }.disabled(looking || busy)
@@ -143,6 +214,7 @@ struct Cinema:View {
             if !languageIssue.isEmpty {Text(languageIssue).font(.caption)}
             if page=="Collections" {
                 HStack{
+                    CollectionEditor(collection:$collection)
                     Picker("Collection",selection:$collection){
                         ForEach(["Favorites"]+shelf.data.groups.keys.sorted(),id:\.self){Text($0)}
                     }
@@ -154,104 +226,24 @@ struct Cinema:View {
                     }.disabled(collectionName.trimmingCharacters(in:.whitespaces).isEmpty || collectionName=="Favorites" || shelf.data.groups[collectionName] != nil)
                 }.padding(.horizontal)
             }
-            ScrollView{
-            VStack(alignment:.leading,spacing:22){
-                if page=="Discover",search.isEmpty,!openOnly {
-                    if !privacy {
-                        ShowRail(shows:shelf.shows,removable:true,open:{selected=$0},resume:resume)
-                    }
-                    if activeGenre.isEmpty && !filters.active {
-                        ForEach(shelf.data.layout ?? HomeRow.allCases,id:\.self){row in
-                            if shelf.data.hidden?.contains(row) != true {home(row,ordered)}
-                        }
-                    } else if let f=ordered.first {spotlight(f)}
-                } else if page=="Watch Later" && !privacy {
-                    ShowRail(shows:ordered.filter{$0.type=="series"},removable:false,open:{selected=$0},resume:resume)
-                } else if let hero=ordered.first,query.isEmpty {spotlight(hero)}
-                if page=="Upcoming" {Text("Upcoming films · next 180 days · Wikidata").foregroundStyle(.secondary)}
-                if page=="For You" && ordered.isEmpty {Text("Watch titles or add favorites to build personal recommendations.").foregroundStyle(.secondary)}
-                grid(ordered)
-                if busy {ProgressView().frame(maxWidth:.infinity)}
-                else if !issue.isEmpty {
-                    Text(issue)
-                    Button("Retry"){advance()}
-                } else if !offsets.isEmpty {
-                    if translating {ProgressView().controlSize(.small)}
-                    Button("Load more"){attempts=0;advance()}.frame(maxWidth:.infinity)
-                        .id(String(titles.count)+"-"+String(ordered.count)+"-"+String(translating))
-                        .onScrollVisibilityChange(threshold:0.1){visible in
-                            guard visible,!translating,!busy,issue.isEmpty,!offsets.isEmpty,languageIssue.isEmpty else{return}
-                            if !filters.language.isEmpty && unfiltered.contains(where:{languages[$0.id]==nil}) {return}
-                            if ordered.isEmpty && attempts>=4 {return}
-                            attempts=ordered.isEmpty ? attempts+1:0
-                            advance()
-                        }
-                } else if list.isEmpty {
-                    ContentUnavailableView(page=="Watch Later" && search.isEmpty && activeGenre.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
-                }
-            }.padding(.horizontal,22).padding(.bottom,22)
-            }.id(key+[order.rawValue])
+            catalogRows(ordered)
             }
         }
-        .background(Color(white:0.065))
+    }
+    var body:some View {
+        catalogPage.background(Color(white:0.065))
+        .toolbar {
+            if page != "Calendar" && selected == nil {
+                ToolbarItem(placement:.principal){catalogControls}
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
         .allowsHitTesting(selected==nil).accessibilityHidden(selected != nil)
-        .overlay {
-            if let f=selected {
-                SourcePanel(film:details[f.id] ?? f,related:titles+saved,navigate:{selected=$0},manifest:manifest,saved:marked(f),bookmark:{toggle(details[f.id] ?? f)},folder:folder,back:{selected=nil},queue:{jobs in selected=nil;season(jobs)}){release,episode,temporary,alternates in
-                    guard let link=release.magnet else{return}
-                    var j=Transfer(source:link,folder:folder)
-                    j.sequential=temporary
-                    j.film=details[f.id] ?? f
-                    j.fileIndex=release.fileIdx.flatMap{$0 < 0 ? nil : $0}
-                    if let episode,let index=j.fileIndex {j.episodeIDs=[index:episode.id]}
-                    j.displayName=f.name+(episode.map{" · "+$0.label} ?? "")+" · "+release.quality
-                    j.tag=f.type=="movie" ? "Movies":"TV Shows"
-                    selected=nil
-                    if temporary {watch(j,alternates)} else {j.folder=Preferences.folder(folder,f);choose(j)}
-                }.id(f.id)
-            }
-        }
+        .overlay {detailPanel}
         .environment(\.colorScheme,.dark)
-        .task(id:key+lookup){
-            guard Array(lookup.dropLast(2))==key,loadedKey==key,!search.isEmpty,!personal,page != "Upcoming" else{return}
-            let provider=lookup[key.count]
-            looking=true;feedback=""
-            defer {if !Task.isCancelled {looking=false}}
-            do {
-                let rows:[Film]
-                switch provider {
-                case "Archive":
-                    var items=[Film]()
-                    if page != "TV Shows" {items+=try await OpenLibrary.archive(search,series:false)}
-                    if page != "Movies" {items+=try await OpenLibrary.archive(search,series:true)}
-                    rows=items
-                case "TVmaze": rows=try await Catalog.tvMaze(search)
-                case "Catalog": rows=try await Catalog.addonSearch(addon,search,page:page)
-                default: rows=try await DiscoveryAPI.searchTitles(search)
-                }
-                try Task.checkCancellation()
-                var seen=Set(titles.map(\.id))
-                let fresh=rows.filter{(page != "Movies" || $0.type=="movie") && (page != "TV Shows" || $0.type=="series") && seen.insert($0.id).inserted}
-                titles+=fresh
-                feedback=fresh.isEmpty ? "No additional titles found.":"Added \(fresh.count) from \(provider)."
-            }catch{if !Task.isCancelled {feedback="\(provider) unavailable for this search."}}
-        }
+        .task(id:key+lookup){await searchProvider()}
         .task(id:key+[String(retry)]){await load()}
-        .task(id:key+[filters.language,String(unfiltered.count)]){
-            languageIssue=""
-            translating = !filters.language.isEmpty
-            defer {if !Task.isCancelled {translating=false}}
-            guard !filters.language.isEmpty else{return}
-            let films=unfiltered.filter{languages[$0.id]==nil}
-            for i in stride(from:0,to:films.count,by:50){
-                let batch=Array(films.dropFirst(i).prefix(50))
-                do {
-                    let result=try await DiscoveryAPI.languages(batch)
-                    try Task.checkCancellation()
-                    for film in batch {languages[film.id]=result[film.id] ?? []}
-                }catch{if !Task.isCancelled {languageIssue="Language lookup unavailable."};return}
-            }
-        }
+        .task(id:key+[filters.language,String(unfiltered.count)]){await lookupLanguages()}
         .task(id:hovering){
             preview=nil
             guard let id=hovering,hover else{return}
@@ -261,6 +253,49 @@ struct Cinema:View {
         .onChange(of:page){_,_ in openOnly=false}
         .onChange(of:filters){_,_ in attempts=0}
         .onChange(of:key){_,_ in attempts=0;hovering=nil;preview=nil}
+    }
+    private func catalogRows(_ ordered:[Film])->some View {
+        ScrollView{
+        VStack(alignment:.leading,spacing:22){
+            if page=="Discover",search.isEmpty,!openOnly {
+                if !privacy {
+                    let hasResume=activeGenre.isEmpty && !filters.active && shelf.data.hidden?.contains(.resume) != true && (shelf.homeRows).contains(.resume)
+                    let continuing=hasResume ? Set(shelf.continuingShows(history.items).map(\.id)) : Set<String>()
+                    ShowRail(shows:shelf.shows.filter{!continuing.contains($0.id)},removable:true,open:{selected=$0},resume:resume,chooseEpisode:chooseEpisode)
+                }
+                if activeGenre.isEmpty && !filters.active {
+                    ForEach(shelf.homeRows,id:\.self){row in
+                        if shelf.data.hidden?.contains(row) != true {home(row,ordered)}
+                    }
+                } else if let f=ordered.first {spotlight(f)}
+            } else if page=="Watch Later" && !privacy {
+                ShowRail(shows:ordered.filter{$0.type=="series"},removable:false,open:{selected=$0},resume:resume,chooseEpisode:chooseEpisode)
+            } else if page=="Collections",let cover=shelf.data.covers?[collection],let film=ordered.first(where:{$0.id==cover}) {
+                spotlight(film)
+            } else if let hero=ordered.first,query.isEmpty {spotlight(hero)}
+            if page=="Upcoming" {Text("Upcoming films · next 180 days · Wikidata").foregroundStyle(.secondary)}
+            if page=="For You" && ordered.isEmpty {Text("Watch titles or add favorites to build personal recommendations.").foregroundStyle(.secondary)}
+            grid(ordered)
+            if busy {PixelLoading().frame(maxWidth:.infinity)}
+            else if !issue.isEmpty {
+                Text(issue)
+                Button("Retry"){advance()}
+            } else if !offsets.isEmpty {
+                if translating {ProgressView().controlSize(.small)}
+                Button("Load more"){attempts=0;advance()}.frame(maxWidth:.infinity)
+                    .id(String(titles.count)+"-"+String(ordered.count)+"-"+String(translating))
+                    .onScrollVisibilityChange(threshold:0.1){visible in
+                        guard visible,!translating,!busy,issue.isEmpty,!offsets.isEmpty,languageIssue.isEmpty else{return}
+                        if !filters.language.isEmpty && unfiltered.contains(where:{languages[$0.id]==nil}) {return}
+                        if ordered.isEmpty && attempts>=4 {return}
+                        attempts=ordered.isEmpty ? attempts+1:0
+                        advance()
+                    }
+            } else if list.isEmpty {
+                ContentUnavailableView(page=="Watch Later" && search.isEmpty && activeGenre.isEmpty ? "Save titles with the + button":"No results",systemImage:"film")
+            }
+        }.padding(.horizontal,22).padding(.bottom,22)
+        }.id(key+[order.rawValue])
     }
     private func spotlight(_ hero:Film)->some View {
         ZStack(alignment:.bottomLeading){
@@ -287,30 +322,113 @@ struct Cinema:View {
                         .help("Toggle watchlist")
                 }.controlSize(.large)
             }.frame(maxWidth:430,alignment:.leading).padding(28)
-        }.frame(height:330).clipShape(PixelFrame())
+        }.frame(height:330).clipShape(PixelFrame()).browseKey{selected=hero}
+        .task(id:hero.id){await enrich(hero)}
 
+    }
+    @ViewBuilder private var detailPanel:some View {
+        if let f=selected {
+            SourcePanel(film:details[f.id] ?? f,initialEpisode:episodeLink?.film==f.id ? episodeLink?.episode:nil,related:titles+saved,navigate:{selected=$0},manifest:manifest,saved:marked(f),bookmark:{toggle(details[f.id] ?? f)},folder:folder,back:{selected=nil},queue:{jobs in selected=nil;season(jobs)}){release,episode,temporary,alternates in
+                guard let link=release.magnet else{return}
+                var j=Transfer(source:link,folder:folder)
+                j.sequential=temporary
+                j.film=details[f.id] ?? f
+                j.fileIndex=release.fileIdx.flatMap{$0 < 0 ? nil : $0}
+                if let episode,let index=j.fileIndex {j.episodeIDs=[index:episode.id]}
+                j.displayName=f.name+(episode.map{" · "+$0.label} ?? "")+" · "+release.quality
+                j.tag=f.type=="movie" ? "Movies":"TV Shows"
+                selected=nil
+                if temporary {watch(j,alternates)} else {j.folder=Preferences.folder(folder,f);choose(j)}
+            }.id(f.id)
+        }
+    }
+    private func lookupLanguages() async {
+        languageIssue=""
+        translating = !filters.language.isEmpty
+        defer {if !Task.isCancelled {translating=false}}
+        guard !filters.language.isEmpty else{return}
+        let films=unfiltered.filter{languages[$0.id]==nil}
+        for i in stride(from:0,to:films.count,by:50){
+            let batch=Array(films.dropFirst(i).prefix(50))
+            do {
+                let result=try await DiscoveryAPI.languages(batch)
+                try Task.checkCancellation()
+                for film in batch {languages[film.id]=result[film.id] ?? []}
+            }catch{if !Task.isCancelled {languageIssue="Language lookup unavailable."};return}
+        }
+    }
+    private func searchProvider() async {
+        guard Array(lookup.dropLast(2))==key,loadedKey==key,!search.isEmpty,!personal,page != "Upcoming" else{return}
+        let provider=lookup[key.count]
+        looking=true;feedback=""
+        defer {if !Task.isCancelled {looking=false}}
+        do {
+            let rows:[Film]
+            switch provider {
+            case "Archive":
+                var items=[Film]()
+                if page != "TV Shows" {items+=try await OpenLibrary.archive(search,series:false)}
+                if page != "Movies" {items+=try await OpenLibrary.archive(search,series:true)}
+                rows=items
+            case "Actor","Director","Keyword": rows=try await DiscoveryAPI.find(search,mode:provider)
+            case "TVmaze": rows=try await Catalog.tvMaze(search)
+            case "Catalog": rows=try await Catalog.addonSearch(addon,search,page:page)
+            default: rows=try await DiscoveryAPI.searchTitles(search)
+            }
+            try Task.checkCancellation()
+            var seen=Set(titles.map(\.id))
+            let fresh=rows.filter{(page != "Movies" || $0.type=="movie") && (page != "TV Shows" || $0.type=="series") && seen.insert($0.id).inserted}
+            titles+=fresh
+            feedback=fresh.isEmpty ? "No additional titles found.":"Added \(fresh.count) from \(provider)."
+        }catch{if !Task.isCancelled {feedback="\(provider) unavailable for this search."}}
+    }
+    private func homeFilms(_ row:HomeRow,_ items:[Film])->[Film] {
+        switch row {
+        case .saved:return watchLater.filter{$0.type != "series"}
+        case .rated:return CatalogOrder.highest.sorted(items.filter{(details[$0.id] ?? $0).rating != nil},details:details)
+        case .because:
+            guard !privacy,let film=shelf.data.watched.first else{return []}
+            return shelf.similar(film,in:items).filter{!shelf.seen($0)}
+        default:return shelf.recommendations(items).filter{!(shelf.data.dismissed ?? []).contains($0.id)}
+        }
     }
     @ViewBuilder private func home(_ row:HomeRow,_ items:[Film])->some View {
         switch row {
-        case .resume: if !privacy {ContinueWatching(resume:resume)}
+        case .resume: if !privacy {ContinueWatching(open:{selected=$0},chooseEpisode:chooseEpisode,resume:resume)}
+        case .fresh:
+            VStack(alignment:.leading,spacing:22){
+                homeRail("Latest movies",latestMovies.isEmpty ? Catalog.newest(items.filter{$0.type=="movie"}) : latestMovies,limit:50)
+                homeRail("Latest TV shows",latestShows.isEmpty ? Catalog.newest(items.filter{$0.type=="series"}) : latestShows,limit:50)
+            }.task {
+                async let movies=try? Catalog.latest("movie")
+                async let shows=try? Catalog.latest("series")
+                let (films,series)=await (movies,shows)
+                guard !Task.isCancelled else{return}
+                if let films {latestMovies=films}
+                if let series {latestShows=series}
+            }
         case .spotlight: if let hero=items.first {spotlight(hero)}
         default:
-            let films=row == .saved ? watchLater.filter{$0.type != "series"}:shelf.recommendations(items).filter{!(shelf.data.dismissed ?? []).contains($0.id)}
-            if !films.isEmpty {
-                PixelHeading(row.rawValue)
-                ScrollView(.horizontal){
-                    LazyHStack(spacing:16) {
-                        ForEach(films.prefix(12)){f in
-                            Button{selected=f}label:{
-                                VStack(alignment:.leading){
-                                    AsyncImage(url:f.poster.flatMap(URL.init(string:))){img in
-                                        img.resizable().scaledToFill()
-                                    }placeholder:{Color.gray.opacity(0.25)}
-                                    .frame(width:width,height:width*1.48).clipShape(PixelFrame())
-                                    Text(f.name).lineLimit(1)
-                                }.frame(width:width)
-                            }.buttonStyle(.plain).overlay(alignment:.topLeading){Heart(film:f).padding(5)}
-                        }
+            let films=homeFilms(row,items)
+            let heading=row == .because ? "Because you watched "+(shelf.data.watched.first?.name ?? ""):row.rawValue
+            homeRail(heading,films,personalized:row == .because)
+        }
+    }
+
+    @ViewBuilder private func homeRail(_ heading:String,_ films:[Film],personalized:Bool=false,limit:Int=12)->some View {
+        if !films.isEmpty {
+            if personalized {Text(heading).font(.title3.bold()).lineLimit(1)}else{PixelHeading(heading)}
+            ScrollView(.horizontal){
+                LazyHStack(spacing:16) {
+                    ForEach(films.prefix(limit)){f in
+                        Button{selected=f}label:{
+                            VStack(alignment:.leading){
+                                OfflinePoster(film:f)
+                                .frame(width:width,height:width*1.48).clipShape(PixelFrame())
+                                Text(f.name).lineLimit(1)
+                                Text((details[f.id] ?? f).summary).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }.frame(width:width)
+                        }.buttonStyle(.plain).browseKey{selected=f}.task(id:f.id){await enrich(f)}.overlay(alignment:.topLeading){Heart(film:f).padding(5)}
                     }
                 }
             }
@@ -322,9 +440,7 @@ struct Cinema:View {
             ForEach(items){ f in
                 Button{selected=f} label:{
                     VStack(alignment:.leading,spacing:6){
-                        AsyncImage(url:URL(string:f.poster ?? "")){image in
-                            image.resizable().scaledToFill()
-                        }placeholder:{ZStack{Color.gray.opacity(0.2);Image(systemName:"film")}}
+                        OfflinePoster(film:f)
                         .frame(width:width,height:width*1.48).clipShape(PixelFrame())
                         Text(f.name).font(.headline).lineLimit(1)
                         HStack(spacing:4){
@@ -333,7 +449,7 @@ struct Cinema:View {
                             if let rating=(details[f.id] ?? f).rating {Text(rating).foregroundStyle(.white).fixedSize()}
                         }.font(.caption).task(id:f.id){await enrich(f)}
                     }.frame(width:width,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).browseKey{selected=f}
                 .overlay(alignment:.top){
                     if hover,preview==f.id {
                         let info=details[f.id] ?? f
@@ -341,7 +457,8 @@ struct Cinema:View {
                             Button {selected=f}label:{
                                 VStack(alignment:.leading){
                                     Text(info.rating ?? info.releaseInfo ?? "").font(.caption.bold())
-                                    Text(info.description ?? "View details").font(.system(size:12)).lineLimit(5)
+                                    if clips && !privacy {HoverClip(film:info).frame(maxWidth:width-18,maxHeight:100).clipped()}
+                                    else {Text(info.description ?? "View details").font(.system(size:12)).lineLimit(5)}
                                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             Button(marked(f) ? "− Watch Later":"+ Watch Later"){toggle(info)}.buttonStyle(.plain).font(.caption.bold())
@@ -366,6 +483,9 @@ struct Cinema:View {
         retry+=1
     }
     func load() async {
+        let first=loadedKey != key
+        let warm=page=="Discover" && search.isEmpty && !openOnly && activeGenre.isEmpty && !privacy
+        let file=storage.appending(path:"discovery-start.json")
         if loadedKey != key {
             loadedKey=key
             lookup=[];feedback="";looking=false
@@ -382,7 +502,10 @@ struct Cinema:View {
             catch {if !Task.isCancelled {issue="Upcoming releases unavailable. "+error.localizedDescription}}
             if !Task.isCancelled {busy=false};return
         }
-        var seen=Set(titles.map(\.id))
+        if first && warm,let cached=await Task.detached(operation:{try? JSONDecoder().decode([Film].self,from:Data(contentsOf:file))}).value,!Task.isCancelled {
+            titles=cached
+        }
+        var seen=Set(first && warm ? []:titles.map(\.id))
         var pages=[[Film]]()
         if !search.isEmpty && titles.isEmpty {try? await Task.sleep(for:.milliseconds(400))}
         guard !Task.isCancelled else{return}
@@ -405,8 +528,13 @@ struct Cinema:View {
                 issue=(openOnly ? "Internet Archive · ":"Cinemeta · ")+error.localizedDescription
             }
         }
+        if first && warm && pages.contains(where:{!$0.isEmpty}) {titles=[]}
         for index in 0..<(pages.map(\.count).max() ?? 0) {
             for rows in pages where index<rows.count {titles.append(rows[index])}
+        }
+        if first && warm && !titles.isEmpty && issue.isEmpty {
+            let recent=Array(titles.prefix(48))
+            Task.detached(priority:.utility){try? JSONEncoder().encode(recent).write(to:file,options:.atomic)}
         }
         busy=false
     }
@@ -414,6 +542,7 @@ struct Cinema:View {
 
 struct SourcePanel:View{
     let film:Film
+    let initialEpisode:String?
     let related:[Film]
     let navigate:(Film)->Void
     @ObservedObject private var shelf=Shelf.shared
@@ -476,6 +605,7 @@ struct SourcePanel:View{
                             Heart(film:info)
                             Button{if currentEpisode != nil {episode=""}else{back()}}label:{Label(currentEpisode==nil ? "Back":"Episodes",systemImage:"chevron.left")}
                                 .keyboardShortcut(.cancelAction).controlSize(.large)
+                                .browseKey(.back){if currentEpisode != nil {episode=""}else{back()}}
                         }
                         ScrollView {
                             Group {
@@ -490,7 +620,8 @@ struct SourcePanel:View{
             }.frame(width:geo.size.width,height:geo.size.height).clipped()
         }
         .task {
-            full=try? await Catalog.details(film)
+            full=(try? await Catalog.details(film)) ?? film
+            if let item=full,item.rating==nil {full=await IMDbRatings.shared.filling(item)}
             if let genre=info.genres?.first {moreFilms=(try? await Catalog.listing(film.type,"",genre:genre)) ?? []}
         }
         .sheet(isPresented:Binding(get:{!person.isEmpty},set:{if !$0{person=""}})){
@@ -518,6 +649,12 @@ struct SourcePanel:View{
                         let points=ViewingHistory.shared.items
                         let suggested=Preferences.privateMode ? nil:shelf.suggested(film,episodes,points)
                         season=suggested?.season ?? episodes.first?.season ?? 1
+                        if let target=episodes.first(where:{$0.id==initialEpisode}) {
+                            season=target.season
+                            returnTo=target.id
+                            episode=target.id
+                            return
+                        }
                         if episodes.isEmpty {issue="No episodes listed."}
                     }
                 }else if let e=currentEpisode,(Shelf.date(e.released) ?? .distantPast)>Date(){
@@ -552,11 +689,12 @@ struct SourcePanel:View{
         let date=Shelf.date(item.released)
         let upcoming=(date ?? .distantPast)>Date()
         let next=item.id==suggestion && !privateViewing
-        return Button {
+        let chooseEpisode:()->Void = {
             returnTo=item.id
             results=[];issue="";busy=true;filter="";quality="All";provider=""
             episode=item.id
-        } label:{
+        }
+        return Button(action:chooseEpisode) {
             HStack(spacing:12){
                 thumbnail(item,width:112)
                     .overlay(alignment:.bottom){
@@ -577,7 +715,12 @@ struct SourcePanel:View{
                 Spacer(minLength:0)
                 Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
             }.padding(7).background(Color.white.opacity(next ? 0.13:0.035),in:PixelFrame()).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(item.overview ?? item.description ?? item.label)
+        }.buttonStyle(.plain).help(item.overview ?? item.description ?? item.label).browseKey(.detail,action:chooseEpisode)
+        .contextMenu {
+            Button(watched ? "Mark episode unwatched":"Mark episode watched"){
+                shelf.setWatched(film,episodes:[item],watched:!watched)
+            }.disabled(privateViewing || (upcoming && !watched))
+        }
     }
     private var episodeBrowser:some View {
         VStack(alignment:.leading,spacing:14){
@@ -585,10 +728,19 @@ struct SourcePanel:View{
                 PixelHeading("Episodes",unit:1.6)
                 Spacer()
                 Text(String(episodes.count)).monospacedDigit().foregroundStyle(.secondary)
+                if !privateViewing && !episodes.isEmpty {
+                    Menu {
+                        let rows=episodes.filter{$0.season==season}
+                        Button("Mark released episodes watched"){
+                            shelf.setWatched(film,episodes:rows.filter{(Shelf.date($0.released) ?? .distantPast)<=Date()},watched:true)
+                        }
+                        Button("Mark season unwatched"){shelf.setWatched(film,episodes:rows,watched:false)}
+                    } label:{Image(systemName:"checkmark.circle")}.fixedSize().help("Season watched status")
+                }
             }
             if episodes.isEmpty {
                 Spacer()
-                if busy {ProgressView().frame(maxWidth:.infinity)}
+                if busy {PixelLoading().frame(maxWidth:.infinity)}
                 else {
                     Text(issue.isEmpty ? "No episodes listed.":issue)
                     Button("Retry"){retry+=1}
@@ -597,10 +749,12 @@ struct SourcePanel:View{
             }else{
                 HStack{
                     Button{changeSeason(-1)}label:{Image(systemName:"chevron.left")}.disabled(season==seasons.first).help("Previous season")
+                        .browseKey(.detail){changeSeason(-1)}
                     Picker("Season",selection:$season){
                         ForEach(seasons,id:\.self){n in Text(seasonLabel(n)).tag(n)}
                     }.labelsHidden().frame(maxWidth:.infinity)
                     Button{changeSeason(1)}label:{Image(systemName:"chevron.right")}.disabled(season==seasons.last).help("Next season")
+                        .browseKey(.detail){changeSeason(1)}
                 }.controlSize(.large)
                 ScrollViewReader{proxy in
                     ScrollView{
@@ -724,7 +878,7 @@ struct SourcePanel:View{
                 VStack(alignment:.leading,spacing:7){
                     Label("Smart Pick · English",systemImage:"sparkles").font(.headline).foregroundStyle(.white)
                     if let host=pick.provider {Text(host).font(.caption).foregroundStyle(.secondary)}
-                    Text(rank.summary).font(.callout).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+                    Text(rank.health.0+" availability · "+rank.summary).font(.callout).monospacedDigit().fixedSize(horizontal:false,vertical:true)
                     HStack {
                         Button("Watch",systemImage:"play.fill"){select(pick,currentEpisode,true,Alternate.options(matches,excluding:pick,title:film.name))}
                             .buttonStyle(.borderedProminent).tint(Color(white:0.55))
@@ -762,8 +916,10 @@ struct SourcePanel:View{
                                     Spacer()
                                     Button{select(source,currentEpisode,true,[])} label:{PixelGlyph("play.fill",size:14)}
                                         .buttonStyle(.borderedProminent).help("Watch").accessibilityLabel("Watch")
+                                        .browseKey(.detail){select(source,currentEpisode,true,[])}
                                     Button{select(source,currentEpisode,false,[])} label:{PixelGlyph("arrow.down.circle",size:14)}
                                         .help("Download…").accessibilityLabel("Download")
+                                        .browseKey(.detail){select(source,currentEpisode,false,[])}
                                 }
                                 if sources.count>1,let provider=source.provider {Text(provider).font(.caption).foregroundStyle(.secondary)}
                                 Text(source.title ?? "Torrent").font(.callout).lineLimit(5).foregroundStyle(.white.opacity(0.83))
@@ -778,6 +934,9 @@ struct SourcePanel:View{
 }
 
 private struct ContinueWatching:View {
+    @ObservedObject var shelf=Shelf.shared
+    let open:(Film)->Void
+    let chooseEpisode:(Film,Episode)->Void
     @ObservedObject var history=ViewingHistory.shared
     let resume:(WatchPoint)->Void
 
@@ -786,11 +945,16 @@ private struct ContinueWatching:View {
     }
 
     var body:some View {
-        if history.items.contains(where:{$0.film?.type != "series"}) {
+        let shows=shelf.continuingShows(history.items)
+        let active=Set(history.items.compactMap{$0.film?.id})
+        if !shows.isEmpty || history.items.contains(where:{$0.film?.type != "series"}) {
             VStack(alignment:.leading,spacing:12){
                 PixelHeading("Continue Watching")
                 ScrollView(.horizontal,showsIndicators:false){
                     LazyHStack(spacing:16){
+                        ForEach(shows.filter{active.contains($0.id)}){film in
+                            ShowCard(film:film,point:shelf.unfinished(film,history.items),removable:true,open:open,resume:resume,chooseEpisode:chooseEpisode)
+                        }
                         ForEach(history.items.filter{$0.film?.type != "series"}){point in
                             Button{resume(point)} label:{
                                 VStack(alignment:.leading,spacing:6){
@@ -813,12 +977,15 @@ private struct ContinueWatching:View {
                                     Text(point.title).font(.headline).lineLimit(1)
                                     Text("Resume at "+time(point.seconds)).monospacedDigit().foregroundStyle(.secondary)
                                 }.frame(width:228,alignment:.leading).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).browseKey{resume(point)}
                             .overlay(alignment:.topTrailing){
                                 Button{history.remove(point.id)} label:{
                                     Image(systemName:"xmark").padding(7).background(.black.opacity(0.7),in:Circle())
                                 }.buttonStyle(.plain).padding(7).help("Remove from Continue Watching")
                             }
+                        }
+                        ForEach(shows.filter{!active.contains($0.id)}){film in
+                            ShowCard(film:film,point:nil,removable:true,open:open,resume:resume,chooseEpisode:chooseEpisode)
                         }
                     }
                 }

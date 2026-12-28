@@ -97,7 +97,7 @@ import SwiftUI
         shelf.data.hidden=[.spotlight]
         shelf.toggle(older,group:"Favorites")
         shelf.reload()
-        precondition(shelf.favorite(older) && shelf.data.hidden==[.spotlight] && shelf.data.layout?.first == .saved)
+        precondition(shelf.favorite(older) && shelf.data.hidden==[.spotlight] && shelf.homeRows == Array(HomeRow.allCases.reversed()))
         precondition(shelf.recommendations([sample,actorPick,older]).first?.id==actorPick.id)
         let shows=[Episode(season:1,number:1,name:"Pilot"),Episode(season:2,number:1,name:"Return"),Episode(season:2,number:2,name:"Future",released:"2999-01-03T00:00:00.000Z")]
         let job=Transfer(source:"",folder:"",film:older)
@@ -135,7 +135,9 @@ import SwiftUI
         shelf.viewed(older,episode:"2:1")
         precondition(shelf.suggested(older,shows,[])==nil)
         precondition(shelf.shows.count==1)
+        precondition(shelf.continuingShows([point,point,movie]).map(\.id)==[older.id])
         shelf.dismissShow(older)
+        precondition(shelf.continuingShows([point]).isEmpty)
         shelf.reload()
         precondition(shelf.shows.isEmpty && shelf.favorite(older) && shelf.data.episodes.contains(older.id+":2:1"))
         let lib=Library()
@@ -146,6 +148,38 @@ import SwiftUI
         precondition(lib.effectiveDown(background)==10)
         lib.prioritize(nil)
         precondition(lib.effectiveDown(job)==0 && lib.effectiveDown(background)==10)
+        let testShelf=Shelf.shared
+        testShelf.setWatched(older,episodes:Array(shows.prefix(2)),watched:true)
+        precondition(testShelf.data.episodes.contains(older.id+":1:1"))
+        testShelf.setWatched(older,episodes:[shows[0]],watched:false)
+        precondition(!testShelf.data.episodes.contains(older.id+":1:1") && testShelf.data.lastEpisode?[older.id]=="2:1")
+        let folder=storage.appending(path:"drive")
+        try manager.createDirectory(at:folder,withIntermediateDirectories:true)
+        let sync=ProfileSync.shared
+        sync.setFolder(folder.path)
+        let backup=folder.appending(path:"Pixel-Test.json")
+        let archived=try ProfileArchive.read(backup)
+        precondition(archived.shelf.episodes==testShelf.data.episodes)
+        testShelf.data.watchSeconds=123
+        sync.sync()
+        let newCopy=try ProfileArchive.read(backup)
+        precondition(newCopy.shelf.watchSeconds==123)
+        try archived.encoded().write(to:backup)
+        sync.sync()
+        precondition(testShelf.data.watchSeconds != 123)
+        testShelf.data.watchSeconds=321
+        try newCopy.encoded().write(to:backup)
+        sync.sync()
+        precondition(sync.conflict && testShelf.data.watchSeconds==321)
+        sync.setFolder("")
+        let fingerprints=Dictionary(uniqueKeysWithValues:(0..<14).map{($0*2,UInt64($0+1) &* 0x9E3779B97F4A7C15)})
+        let shifted=Dictionary(uniqueKeysWithValues:fingerprints.map{($0.key+8,$0.value)})
+        precondition(SegmentSamples.match(fingerprints,shifted)[0]==26 && SegmentSamples.match(fingerprints,[:]).isEmpty)
+        let temporaryJob=try StreamCache.prepare(request)
+        let cachedGroup=CachedGroup.scan().first{$0.url.lastPathComponent==URL(filePath:temporaryJob.folder).lastPathComponent}!
+        precondition(!cachedGroup.remove(protecting:[cachedGroup.id]))
+        precondition(cachedGroup.remove(protecting:[]))
+        print("Watched controls, backup, two-way folder sync, conflicts, recurring scenes and protected cleanup passed")
         let lines=["A quick example","A second caption","Third test phrase","One last line"]
         let captions=lines.enumerated().map{Cue(start:$0.offset*2000,end:$0.offset*2000+1000,text:$0.element)}
         let aligned=captions.map{Cue(start:$0.start+1300,end:$0.end+1300,text:$0.text)}
