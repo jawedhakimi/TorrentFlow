@@ -127,6 +127,10 @@ Choose Help → Keyboard Shortcuts from the Mac menu bar at any time. With the p
 | E / I | Now playing or statistics |
 | Esc | Cancel the countdown, close a panel or exit full screen |
 
+Click the video to pause or play. When a panel is open, the first click closes it. Double-click the left or right edge to jump ten seconds. Right-click for playback speed, tracks, subtitles, display options and stream statistics.
+
+Resume uses the last saved transfer or stream and file index for that movie or episode. Right-click an unfinished episode and select Choose another source to override it. Private viewing does not save resume points.
+
 The bottom-right controls open Statistics, Playback speed, Subtitles, Audio tracks, Now playing, Fit or Fill, Full screen and More. Press F or double-click the center of the video to toggle full screen. Escape exits full screen after closing any open panel. Press Z to switch between Fit (entire picture) and Fill (crop to window). Matching aspect ratios look the same in both modes. Space toggles playback and arrows skip ten seconds. Statistics measures verified bytes for the playing file. Playback speed ranges from 0.5× to 4×. The waveform and subtitle panels have independent delay controls in 0.1-second steps.
 
 Subtitles can come from the video, a UTF-8 SRT file or Find online. Press S and adjust Subtitle size from 50% to 200% in 5% steps. The default is 75%. This preference persists for embedded text, imported SRT and online subtitles. Bitmap subtitles and some styled tracks can have fixed sizes. The online action sends the title and episode IDs to OpenSubtitles via the Stremio add-on. Imported and online text supports size and position adjustments. Embedded tracks retain their own styling.

@@ -192,6 +192,13 @@ final class MoviePlayer: NSViewController {
             guard let self,let window=self.view.window,event.window===window else{return event}
             if Playback.shared.docked && !self.view.bounds.contains(self.view.convert(event.locationInWindow,from:nil)){return event}
             self.restoreCursor()
+            if (event.type == .leftMouseDown || event.type == .rightMouseDown),window.attachedSheet==nil,
+               let content=window.contentView,
+               let surface=content.hitTest(content.superview?.convert(event.locationInWindow,from:nil) ?? event.locationInWindow) as? VideoClickSurface.ClickView {
+                if event.type == .rightMouseDown {surface.rightMouseDown(with:event)}
+                else {surface.mouseDown(with:event)}
+                return nil
+            }
             if event.type == .keyDown,window.isKeyWindow,window.attachedSheet==nil,
                !(window.firstResponder is NSTextView),self.handleShortcut(event) {return nil}
             return event
@@ -614,6 +621,74 @@ struct PlayerShortcutList:View {
     }
 }
 
+// Keep the hit surface underneath the controls and active while the HUD fades.
+private struct VideoClickSurface:NSViewRepresentable {
+    let model:Controls
+    func makeNSView(context:Context)->ClickView {ClickView()}
+    func updateNSView(_ view:ClickView,context:Context){view.model=model}
+
+    final class ClickView:NSView {
+        weak var model:Controls?
+        private var pending:DispatchWorkItem?
+        override func viewWillMove(toWindow window:NSWindow?){
+            pending?.cancel()
+            super.viewWillMove(toWindow:window)
+        }
+        override func mouseDown(with event:NSEvent){
+            pending?.cancel()
+            guard let model else{return}
+            model.reveal()
+            if event.modifierFlags.contains(.control){rightMouseDown(with:event);return}
+            guard !model.asking else{return}
+            if event.clickCount==2 {
+                let x=convert(event.locationInWindow,from:nil).x
+                if x<bounds.width*0.30 {model.owner?.back()}
+                else if x>bounds.width*0.70 {model.owner?.forward()}
+                else {model.owner?.fullScreen()}
+            } else if event.clickCount==1 {
+                if model.panel != nil {model.panel=nil;return}
+                let click=DispatchWorkItem{[weak self] in self?.model?.owner?.toggle()}
+                pending=click
+                DispatchQueue.main.asyncAfter(deadline:.now()+NSEvent.doubleClickInterval,execute:click)
+            }
+        }
+        override func rightMouseDown(with event:NSEvent){
+            pending?.cancel()
+            guard let model else{return}
+            model.reveal()
+            NSMenu.popUpContextMenu(options(model),with:event,for:self)
+        }
+        func options(_ model:Controls)->NSMenu {
+            let menu=NSMenu()
+            func add(_ title:String,_ action:@escaping ()->Void){
+                let item=NSMenuItem(title:title,action:#selector(runOption(_:)),keyEquivalent:"")
+                item.target=self
+                item.representedObject=action
+                menu.addItem(item)
+            }
+            if !model.asking {add(model.playing ? "Pause":"Play"){model.owner?.toggle()}}
+            add(model.muted ? "Unmute":"Mute"){model.owner?.mute()}
+            menu.addItem(.separator())
+            add("Playback speed…"){model.show(.speed)}
+            add("Audio tracks…"){model.show(.audio)}
+            add("Subtitles…"){model.show(.subtitles)}
+            add("Load subtitle file…"){model.owner?.importSubtitles()}
+            menu.addItem(.separator())
+            add(model.fill ? "Fit entire video":"Fill window"){model.owner?.toggleFit()}
+            add(model.fullScreen ? "Exit full screen":"Enter full screen"){model.owner?.fullScreen()}
+            add(Playback.shared.docked ? "Restore player":"Picture in picture"){model.owner?.dock(!Playback.shared.docked)}
+            menu.addItem(.separator())
+            if model.episodic {add("Episodes…"){model.show(.episodes)}}
+            add("Stream statistics…"){model.show(.network)}
+            add("More options…"){model.show(.more)}
+            return menu
+        }
+        @objc private func runOption(_ sender:NSMenuItem){
+            (sender.representedObject as? ()->Void)?()
+        }
+    }
+}
+
 fileprivate struct PlayerOverlay:View {
     @ObservedObject var model:Controls
     @ViewState private var hovered:Double?
@@ -917,16 +992,8 @@ fileprivate struct PlayerOverlay:View {
                 Button("Skip "+model.chapterName){model.owner?.seek(Double(end)/Double(max(1,model.duration)))}
                     .controlSize(.large).padding(.bottom,model.episodic && !model.hidden ? 164:120).padding(.trailing,24).zIndex(2)
             }
+            VideoClickSurface(model:model)
             Group{
-            GeometryReader{geo in
-                Color.clear.contentShape(Rectangle())
-                .onTapGesture(count:2,coordinateSpace:.local){point in
-                    if point.x<geo.size.width*0.30 {model.owner?.back()}
-                    else if point.x>geo.size.width*0.70 {model.owner?.forward()}
-                    else {model.owner?.fullScreen()}
-                }
-                .onTapGesture{model.panel=nil;model.reveal()}
-            }
             navigation
             LinearGradient(colors:[.clear,.black.opacity(0.84),.black.opacity(0.98)],startPoint:.top,endPoint:.bottom)
                 .frame(height:158).allowsHitTesting(false)
@@ -1221,7 +1288,11 @@ fileprivate struct EpisodeBrowser:View {
         let active=row?.active==true
         let saved=progress(row,episode)
         return Button{
-            if let row {model.owner?.playRow(row)}
+            if !active,let film=model.film,let episode,
+               let point=history.resumePoint(film,episode:episode.id),let library=model.owner?.library {
+                model.panel=nil
+                library.resumeVideo(point)
+            } else if let row {model.owner?.playRow(row)}
             else {catalog.fetching=true;catalog.options=[];catalog.choice=episode}
         }label:{
             HStack{
@@ -1241,6 +1312,11 @@ fileprivate struct EpisodeBrowser:View {
                 if active {Image(systemName:"play.fill").foregroundStyle(highlightInk)}
             }.padding(5).background(.white.opacity(active ? 0.1:0),in:PixelFrame())
         }.buttonStyle(.plain).disabled(row?.available==false)
+        .contextMenu {
+            if let episode {
+                Button("Choose another source…"){catalog.fetching=true;catalog.options=[];catalog.choice=episode}
+            }
+        }
     }
 }
 fileprivate final class SeriesBrowser:ObservableObject {

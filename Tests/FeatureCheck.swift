@@ -137,6 +137,8 @@ import SwiftUI
         point.duration=100
         let ledger=ViewingHistory()
         ledger.record(point)
+        precondition(ledger.resumePoint(older,episode:"1:1")?.id==point.id)
+        precondition(ledger.resumePoint(older,episode:"1:2")==nil && ledger.resumePoint(older)==nil)
         precondition(ViewingHistory().status(point.historyKey)?.label=="38% watched")
         ledger.forgetTransfer(point.jobID)
         precondition(ViewingHistory().status(point.historyKey)?.seconds==38)
@@ -145,7 +147,12 @@ import SwiftUI
             ledger.complete(video,duration:100)
         }
         let movie=WatchPoint(job:Transfer(source:"",folder:"",film:sample),stats:Stats(),path:"film.mp4",index:0,temporary:false)
+        var partial=movie
+        partial.seconds=60
+        ledger.record(partial)
+        precondition(ledger.resumePoint(sample)?.seconds==60)
         ledger.complete(movie,duration:4500)
+        precondition(ledger.resumePoint(sample)==nil)
         precondition(ViewingHistory().progress.count==57)
         precondition(ViewingHistory().status(sample.id)?.completed==true)
         suite.set("Second",forKey:"profile")

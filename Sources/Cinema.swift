@@ -384,7 +384,7 @@ struct Cinema:View {
     }
     @ViewBuilder private var detailPanel:some View {
         if let f=selected {
-            SourcePanel(film:details[f.id] ?? f,initialEpisode:episodeLink?.film==f.id ? episodeLink?.episode:nil,related:titles+saved,navigate:{selected=$0},manifest:manifest,saved:marked(f),bookmark:{toggle(details[f.id] ?? f)},folder:folder,back:{selected=nil},queue:{jobs in selected=nil;season(jobs)}){release,episode,temporary,alternates in
+            SourcePanel(film:details[f.id] ?? f,initialEpisode:episodeLink?.film==f.id ? episodeLink?.episode:nil,related:titles+saved,navigate:{selected=$0},manifest:manifest,saved:marked(f),bookmark:{toggle(details[f.id] ?? f)},folder:folder,resume:resume,back:{selected=nil},queue:{jobs in selected=nil;season(jobs)}){release,episode,temporary,alternates in
                 guard let link=release.magnet else{return}
                 var j=Transfer(source:link,folder:folder)
                 j.sequential=temporary
@@ -623,6 +623,7 @@ struct SourcePanel:View{
     @ViewState var saved:Bool
     let bookmark:()->Void
     let folder:String
+    let resume:(WatchPoint)->Void
     let back:()->Void
     let queue:([Transfer])->Void
     let select:(Release,Episode?,Bool,[Alternate])->Void
@@ -639,21 +640,18 @@ struct SourcePanel:View{
     private var suggestedID:String {
         privateViewing ? "" : shelf.suggested(film,episodes,viewing.items)?.id ?? ""
     }
-    private var resumeID:String {
-        privateViewing ? "" : shelf.unfinished(film,viewing.items)?.episode ?? ""
-    }
     @ViewState private var returnTo=""
     @ViewState private var provider=""
     private var browsing:Bool {film.type=="series" && episode.isEmpty}
     @ViewState private var results:[Release]=[]
     @ViewState private var quality="All"
     @ViewState private var filter=""
-    @ViewState private var englishOnly=true
+    @ViewState private var sourceLanguage=SourceLanguage.preferred
     @ViewState private var issue=""
     @ViewState private var retry=0
     @ViewState private var busy=true
-    var filtered:[Release] {
-        Release.ranked(results).filter{(provider.isEmpty || $0.provider==provider) && $0.matches(englishOnly:englishOnly,quality:quality,filter:filter)}
+    var availableReleases:[Release] {
+        Release.ranked(results).filter{(provider.isEmpty || $0.provider==provider) && $0.matches(englishOnly:false,quality:quality,filter:filter)}
     }
     var body:some View {
         GeometryReader { geo in
@@ -696,13 +694,13 @@ struct SourcePanel:View{
         .sheet(isPresented:$seasonSheet,onDismiss:{
             if !seasonJobs.isEmpty {queue(seasonJobs)}
         }){
-            SeasonPanel(film:film,episodes:episodes.filter{$0.season==currentEpisode?.season},manifest:manifest,quality:quality,filter:filter,englishOnly:englishOnly,folder:Preferences.folder(folder,film)){seasonJobs=$0}
+            SeasonPanel(film:film,episodes:episodes.filter{$0.season==currentEpisode?.season},manifest:manifest,quality:quality,filter:filter,englishOnly:sourceLanguage != .all,folder:Preferences.folder(folder,film)){seasonJobs=$0}
         }
         .task(id:[episode,String(retry),manifest,extra,String(shortsEnabled),String(archiveEnabled)]){
             busy=true;issue="";results=[];quality="All";provider=""
             do{
                 if archiveItem || openMovie {
-                    englishOnly=false
+                    sourceLanguage = .all
                     guard !archiveItem || archiveEnabled else {issue="Internet Archive is disabled in Resources.";busy=false;return}
                     let rows=try await OpenLibrary.releases(film)
                     try Task.checkCancellation()
@@ -755,10 +753,14 @@ struct SourcePanel:View{
         let date=Shelf.date(item.released)
         let upcoming=(date ?? .distantPast)>Date()
         let next=item.id==suggestion && !privateViewing
-        let chooseEpisode:()->Void = {
+        let showSources:()->Void = {
             returnTo=item.id
             results=[];issue="";busy=true;filter="";quality="All";provider=""
             episode=item.id
+        }
+        let point=watched || upcoming ? nil:viewing.resumePoint(film,episode:item.id)
+        let chooseEpisode:()->Void = {
+            if let point {resume(point)} else {showSources()}
         }
         return Button(action:chooseEpisode) {
             HStack(spacing:12){
@@ -776,13 +778,15 @@ struct SourcePanel:View{
                     if let date {Text(date.formatted(date:.abbreviated,time:.omitted)).foregroundStyle(.secondary).font(.caption)}
                     if let progress {Text(progress.label).font(.caption.bold()).monospacedDigit()}
                     if upcoming {Text("UPCOMING").font(.caption2.bold())}
-                    else if next {Text(resumeID==item.id ? "RESUME":"UP NEXT").font(.caption2.bold())}
+                    else if point != nil {Text("RESUME").font(.caption2.bold())}
+                    else if next {Text("UP NEXT").font(.caption2.bold())}
                 }
                 Spacer(minLength:0)
                 Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
             }.padding(7).background(Color.white.opacity(next ? 0.13:0.035),in:PixelFrame()).contentShape(Rectangle())
         }.buttonStyle(.plain).help(item.overview ?? item.description ?? item.label).browseKey(.detail,action:chooseEpisode)
         .contextMenu {
+            if point != nil {Button("Choose another source…",action:showSources)}
             Button(watched ? "Mark episode unwatched":"Mark episode watched"){
                 shelf.setWatched(film,episodes:[item],watched:!watched)
             }.disabled(privateViewing || (upcoming && !watched))
@@ -911,19 +915,20 @@ struct SourcePanel:View{
         VStack(alignment:.leading,spacing:12){
             let sources=Catalog.providers(manifest,extra)
             Text(archiveItem ? "Internet Archive" : openMovie ? "WebTorrent · Blender" : sources.isEmpty ? "Playback options" : sources.count==1 ? (URL(string:sources[0])?.host ?? "Sources") : "\(sources.count) source providers").font(.headline)
+            if let point=viewing.resumePoint(film,episode:currentEpisode?.id) {
+                Button {resume(point)} label:{
+                    Label("Resume at "+String(format:"%d:%02d",point.seconds/60,point.seconds%60),systemImage:"play.fill")
+                }.controlSize(.large).help("Resume using the last source")
+            }
             if let item=currentEpisode {
                 Button{episode=""}label:{Label(item.label,systemImage:"chevron.left").font(.headline).lineLimit(2)}.buttonStyle(.plain).help("Back to episodes")
-                if !Preferences.privateMode,let point=viewing.items.first(where:{$0.film?.id==film.id && $0.episode==episode}) {
-                    Text("Resume at "+String(format:"%d:%02d",point.seconds/60,point.seconds%60)).font(.caption)
-                }
                 Button("Download season \(item.season)…"){seasonSheet=true}.disabled(sources.isEmpty)
                 let destination=Preferences.folder(folder,film)
                 Label(URL(filePath:destination).lastPathComponent,systemImage:"folder").font(.caption).lineLimit(1).help(destination)
             }
             HStack{
-                Picker("Language",selection:$englishOnly){
-                    Text("English").tag(true)
-                    Text("All languages").tag(false)
+                Picker("Language",selection:$sourceLanguage){
+                    ForEach(SourceLanguage.allCases,id:\.self){mode in Text(mode.rawValue).tag(mode)}
                 }.labelsHidden()
                 Picker("Quality",selection:$quality){
                     Text("All qualities").tag("All")
@@ -938,7 +943,9 @@ struct SourcePanel:View{
                 }.labelsHidden()
             }
             TextField("Filter releases",text:$filter)
-            let matches=filtered
+            let available=availableReleases
+            let matches=sourceLanguage.apply(available)
+            let firstOther=sourceLanguage == .preferred ? matches.firstIndex(where:{!$0.english}):nil
             let _=preferred
             if !busy,let pick=matches.first,let rank=pick.rank,rank.recommended {
                 VStack(alignment:.leading,spacing:7){
@@ -953,7 +960,7 @@ struct SourcePanel:View{
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
                 .background(.white.opacity(0.12),in:PixelFrame())
                 .help(pick.title ?? "Best English match for your filters")
-            } else if englishOnly && !busy && !matches.isEmpty {
+            } else if sourceLanguage != .all && !busy && !matches.isEmpty && firstOther != 0 {
                 Text("No confident English pick. Check the audio labels before choosing a source.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
@@ -964,17 +971,27 @@ struct SourcePanel:View{
                         Text(issue)
                         Button("Retry"){retry+=1}
                     } else if matches.isEmpty {
-                        Text(sources.isEmpty && !archiveItem && !openMovie ? "No custom sources configured":"No matching torrent sources").font(.headline)
                         if sources.isEmpty && !archiveItem && !openMovie {
-                            Text("Check Apple TV or JustWatch for licensed viewing options, or search for sources in Settings → Playback.")
+                            Text("No custom sources configured").font(.headline)
                             SettingsLink{Text("Manage sources")}
-                        }
-                        if englishOnly && !results.isEmpty {
-                            Text("Unmarked sources may also contain English audio.")
-                            Button("Show all languages"){englishOnly=false}
+                        } else if results.isEmpty {
+                            Text("No compatible sources returned").font(.headline)
+                            Button("Retry"){retry+=1}
+                        } else if !available.isEmpty && sourceLanguage == .strict {
+                            Text("None of the \(available.count) results are marked English.")
+                            Button("Show all languages"){sourceLanguage = .all}
+                        } else {
+                            Text("Your filters hide all \(results.count) results.")
+                            Button("Clear filters"){filter="";quality="All";provider="";sourceLanguage = .preferred}
                         }
                     } else {
-                        ForEach(Array(matches.enumerated()),id:\.offset){_,source in
+                        ForEach(Array(matches.enumerated()),id:\.offset){index,source in
+                            if index==firstOther {
+                                VStack(alignment:.leading,spacing:4){
+                                    Text("Other or unmarked languages · \(matches.count-index)").font(.headline)
+                                    Text("English audio is unconfirmed. Check the audio tracks before choosing.").font(.caption).foregroundStyle(.secondary)
+                                }.padding(.vertical,6)
+                            }
                             VStack(alignment:.leading,spacing:8){
                                 HStack{
                                     if let rank=source.rank {Circle().fill(rank.health.1).frame(width:9,height:9).help("Estimated health · "+rank.health.0)}

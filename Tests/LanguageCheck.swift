@@ -16,6 +16,15 @@ import Foundation
             Release(name:"Torrentio\n"+label,title:title,infoHash:hash,fileIdx:1)
         }
         let hd=source("1080p","Movie ENG\n👤 80 💾 2.4 GB")
+        let unknown=source("1080p","Unlabelled release")
+        let foreign=source("720p","French 🇫🇷")
+        let mixed=[foreign,hd,unknown]
+        precondition(SourceLanguage.preferred.apply(mixed).map(\.title)==[hd.title,foreign.title,unknown.title])
+        precondition(SourceLanguage.preferred.apply([unknown]).count==1)
+        precondition(SourceLanguage.strict.apply([unknown]).isEmpty)
+        precondition(SourceLanguage.strict.apply(mixed).count==1)
+        precondition(SourceLanguage.all.apply(mixed).map(\.title)==mixed.map(\.title))
+        precondition(!SourceRank(unknown).recommended)
         let large=source("4K HDR","Movie ENG\n👤 2 💾 63 GB")
         let uhd=source("4K","Movie 🇬🇧\n👤 90 💾 5.2 GB")
         let compact=source("1080p","Movie ENG\n👤 80 💾 800 MB")

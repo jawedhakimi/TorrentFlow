@@ -144,6 +144,7 @@ final class Library:ObservableObject {
     var checkingVPN=false
     @Published var blocked=""
     var alternatives=[Alternate]()
+    private var resumeAlternates:Task<Void,Never>?
     var pendingPosition=0
     var startedWatching=Date()
     var announced=Set<String>()
@@ -358,6 +359,7 @@ final class Library:ObservableObject {
         if temp==dir.path {try? FileManager.default.removeItem(at:dir)}
     }
     func stopStream(discard:Bool=false){
+        resumeAlternates?.cancel();resumeAlternates=nil
         releaseUpcoming(retain:!discard)
         guard saving==nil else{return}
         guard let job=stream else{return}
@@ -546,6 +548,13 @@ final class ViewingHistory:ObservableObject {
         try? FileManager.default.removeItem(at:SegmentDetector.directory)
         try? FileManager.default.removeItem(at:storage.appending(path:"before-sync"+Preferences.suffix+".json"))
     }
+    func resumePoint(_ film:Film,episode:String?=nil)->WatchPoint? {
+        guard !Preferences.privateMode,film.type != "series" || episode != nil else{return nil}
+        return items.first{point in
+            point.film?.id==film.id && point.episode==episode && point.seconds>0 &&
+            progress[point.historyKey]?.completed != true
+        }
+    }
     func record(_ point:WatchPoint){
         guard !Preferences.privateMode,point.seconds>0 else{return}
         if items.first?.id==point.id && items.first?.seconds==point.seconds && items.first?.duration==point.duration {return}
@@ -609,6 +618,26 @@ extension Library {
             }
             job.tag=point.film?.type=="series" ? "TV Shows":"Movies"
             watch(job)
+            // Start the saved file immediately. Only look up backup choices if startup is slow.
+            guard let active=stream,active.source==magnet,active.fileIndex==point.index,
+                  let film=point.film,film.imdbURL != nil,Preferences.fallback,!Preferences.privateMode,
+                  film.type != "series" || point.episode != nil else{return}
+            let profile=Preferences.profile
+            resumeAlternates=Task { @MainActor [weak self] in
+                do {try await Task.sleep(for:.seconds(10))} catch {return}
+                guard let self,!Task.isCancelled,self.stream?.id==active.id,Preferences.profile==profile,
+                      !Preferences.privateMode,Preferences.fallback,Playback.shared.position<=point.seconds else{return}
+                let manifest=UserDefaults.standard.string(forKey:"manifest2") ?? Catalog.standard
+                guard let rows=try? await Catalog.releases(manifest,film.type,point.historyKey),
+                      !Task.isCancelled,self.stream?.id==active.id,Preferences.profile==profile,
+                      !Preferences.privateMode,Preferences.fallback else{return}
+                var seen=Set([magnet.lowercased()])
+                self.alternatives=Array(rows.compactMap{item -> Alternate? in
+                    guard item.rank?.recommended==true,let link=item.magnet,seen.insert(link.lowercased()).inserted else{return nil}
+                    return Alternate(source:link,index:item.fileIdx.flatMap{$0>=0 ? $0:nil},name:point.title+" · "+item.quality)
+                }.prefix(3))
+                if !self.launched {self.pendingPosition=point.seconds}
+            }
         } else {message="This transfer is no longer available."}
     }
 }

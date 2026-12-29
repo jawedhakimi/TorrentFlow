@@ -45,6 +45,18 @@ struct Episode: Decodable, Identifiable {
     var id:String { "\(season):\(number)" }
     var label:String { "S\(season) E\(number)   "+(name ?? "") }
 }
+enum SourceLanguage: String, CaseIterable {
+    case preferred="English first", strict="English only", all="All languages"
+
+    func apply(_ ranked:[Release])->[Release] {
+        switch self {
+        case .preferred:return ranked.filter{$0.english}+ranked.filter{!$0.english}
+        case .strict:return ranked.filter{$0.english}
+        case .all:return ranked
+        }
+    }
+}
+
 struct Release: Decodable {
     var name,title,infoHash:String?
     let fileIdx:Int?
