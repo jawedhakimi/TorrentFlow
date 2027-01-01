@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import VLCKit
 import MediaPlayer
 
 enum Hotkeys {
@@ -20,25 +21,103 @@ enum CaptionStyle {
     static let fonts=["System","Helvetica Neue","Georgia","Menlo"]
     static let colors=["White":Color.white,"Yellow":.yellow,"Mint":.mint,"Black":.black]
 }
+// One decoder request at a time. While it runs, keep only the latest pointer position.
+final class TimelineFrames:NSObject,ObservableObject,VLCMediaThumbnailerDelegate {
+    @Published private(set) var image:NSImage?
+    @Published private(set) var unavailable=false
+    private let cache=NSCache<NSNumber,NSImage>()
+    private var requested:Int?
+    private var active:Int?
+    private var duration=0
+    private var url:URL?
+    private var generator:AVAssetImageGenerator?
+    private var thumbnailer:VLCMediaThumbnailer?
+    private var work:Task<Void,Never>?
+
+    override init(){super.init();cache.countLimit=48}
+
+    func request(_ stream:URL,seconds:Int,duration:Int){
+        guard duration>0 else{return}
+        let source=stream.isFileURL ? stream:stream.appending(queryItems:[URLQueryItem(name:"preview",value:"1")])
+        if url != source {
+            generator?.cancelAllCGImageGeneration()
+            work?.cancel();thumbnailer?.delegate=nil;thumbnailer=nil
+            active=nil;generator=nil;cache.removeAllObjects();url=source
+        }
+        self.duration=duration
+        requested=min(duration-1,max(0,seconds))
+        unavailable=false
+        load()
+    }
+    func leave(){requested=nil;image=nil;unavailable=false}
+    private func load(){
+        guard let seconds=requested,let url else{return}
+        if let frame=cache.object(forKey:NSNumber(value:seconds)){image=frame;return}
+        image=nil
+        guard active==nil else{return}
+        active=seconds
+        if ["mkv","webm","avi","wmv","flv"].contains(url.pathExtension.lowercased()){
+            vlc(url,seconds);return
+        }
+        if generator==nil {
+            let g=AVAssetImageGenerator(asset:AVURLAsset(url:url))
+            g.maximumSize=CGSize(width:336,height:190)
+            g.appliesPreferredTrackTransform=true
+            g.requestedTimeToleranceBefore=CMTime(seconds:0.1,preferredTimescale:600)
+            g.requestedTimeToleranceAfter=g.requestedTimeToleranceBefore
+            generator=g
+        }
+        guard let generator else{return}
+        work=Task { @MainActor [weak self] in
+            let result=try? await generator.image(at:CMTime(seconds:Double(seconds),preferredTimescale:600))
+            guard !Task.isCancelled,let self else{return}
+            if let result {finish(result.image)}
+            else if requested==seconds {vlc(url,seconds)}
+            else {finish(nil)}
+        }
+    }
+    private func vlc(_ url:URL,_ seconds:Int){
+        let t=VLCMediaThumbnailer(media:VLCMedia(url:url),andDelegate:self)
+        thumbnailer=t
+        t.thumbnailWidth=336;t.thumbnailHeight=190
+        t.snapshotPosition=max(0.0001,Float(seconds)/Float(duration))
+        t.fetchThumbnail()
+    }
+    func mediaThumbnailerDidTimeOut(_ t:VLCMediaThumbnailer){complete(t,nil)}
+    func mediaThumbnailer(_ t:VLCMediaThumbnailer,didFinishThumbnail frame:CGImage){complete(t,frame)}
+    private func complete(_ t:VLCMediaThumbnailer,_ frame:CGImage?){
+        DispatchQueue.main.async { [weak self] in
+            guard let self,thumbnailer===t else{return}
+            thumbnailer=nil
+            finish(frame)
+        }
+    }
+    private func finish(_ frame:CGImage?){
+        guard let seconds=active else{return}
+        active=nil
+        if let frame {cache.setObject(NSImage(cgImage:frame,size:.zero),forKey:NSNumber(value:seconds))}
+        if requested != seconds {load();return}
+        unavailable=frame==nil
+        image=cache.object(forKey:NSNumber(value:seconds))
+    }
+}
+
 struct FramePreview:View {
+    @ObservedObject var frames:TimelineFrames
     let url:URL
     let seconds:Int
-    @ViewState private var image:NSImage?
+    let duration:Int
     var body:some View {
         VStack(spacing:4){
-            if let image {Image(nsImage:image).resizable().scaledToFit().frame(width:156,height:88)}
-            Text(String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)).monospacedDigit()
-        }.padding(6).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:8))
-        .task(id:seconds){
-            do {
-                try await Task.sleep(for:.milliseconds(220))
-                let g=AVAssetImageGenerator(asset:AVURLAsset(url:url))
-                g.maximumSize=CGSize(width:320,height:180)
-                g.appliesPreferredTrackTransform=true
-                let result=try await g.image(at:CMTime(seconds:Double(seconds),preferredTimescale:600))
-                if !Task.isCancelled {image=NSImage(cgImage:result.image,size:.zero)}
-            }catch{if !Task.isCancelled {image=nil}}
-        }
+            ZStack{
+                if let image=frames.image {Image(nsImage:image).resizable().scaledToFit()}
+                else if frames.unavailable {Text("Frame unavailable").font(.caption).foregroundStyle(.secondary)}
+                else {ProgressView().controlSize(.small)}
+            }.frame(width:168,height:95)
+            Text(String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)).font(.caption.bold()).monospacedDigit()
+        }.padding(6).background(.black.opacity(0.95),in:PixelFrame())
+        .onChange(of:seconds,initial:true){_,value in frames.request(url,seconds:value,duration:duration)}
+        .onDisappear{frames.leave()}
     }
 }
 

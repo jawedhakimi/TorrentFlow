@@ -127,7 +127,7 @@ Choose Help → Keyboard Shortcuts from the Mac menu bar at any time. With the p
 | E / I | Now playing or statistics |
 | Esc | Cancel the countdown, close a panel or exit full screen |
 
-Click the video to pause or play. When a panel is open, the first click closes it. Double-click the left or right edge to jump ten seconds. Right-click for playback speed, tracks, subtitles, display options and stream statistics.
+Hover over the timeline or drag the playhead to preview a frame and timestamp. Previews use verified data only and can be unavailable for sections that have not downloaded yet. Click the video to pause or play. When a panel is open, the first click closes it. Double-click the left or right edge to jump ten seconds. Right-click for playback speed, tracks, subtitles, display options and stream statistics.
 
 Resume uses the last saved transfer or stream and file index for that movie or episode. Right-click an unfinished episode and select Choose another source to override it. Private viewing does not save resume points.
 

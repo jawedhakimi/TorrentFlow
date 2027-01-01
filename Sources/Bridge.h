@@ -13,6 +13,7 @@ NSString *moveResult(NSString *key);
 void forgetTask(NSString *key);
 void bindTransfers(NSString *device);
 void bandwidth(int down,int up);
+NSData * _Nullable previewChunk(NSString *key, int index, int64_t offset, int count);
 NSData * _Nullable videoChunk(NSString *key, int index, int64_t offset, int count);
 void shutdownEngine(void);
 NSDictionary<NSString *, id> *inspectMediaTorrent(NSString *path);

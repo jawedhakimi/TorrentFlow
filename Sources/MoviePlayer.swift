@@ -339,7 +339,7 @@ final class MoviePlayer: NSViewController {
         if finished {c.retry=false;c.message="Playback finished";c.hidden=false;return}
         if c.asking {c.hidden=false;c.retry=false;c.message="";return}
         c.retry=stalled || engine.state == .error
-        c.hidden=c.playing && !c.retry && c.elapsed>0 && c.panel==nil && c.drag==nil && Date().timeIntervalSince(c.lastInput)>(c.cinema ? 1:3)
+        c.hidden=c.playing && !c.retry && c.elapsed>0 && c.panel==nil && c.drag==nil && !c.previewing && Date().timeIntervalSince(c.lastInput)>(c.cinema ? 1:3)
         let job=library?.jobs.first{$0.id==transferID}
         let s=library?.snapshots[transferID] ?? Stats()
         c.stats=s
@@ -571,6 +571,7 @@ fileprivate final class Controls: ObservableObject {
         let all=Set(tracks.filter{$0.id>=0}.map{$0.label}+online.map{$0.language})
         return all.sorted{($0=="English" ? "":$0)<($1=="English" ? "":$1)}
     }
+    var previewing=false
     var lastInput=Date()
     func reveal(){
         lastInput=Date()
@@ -691,6 +692,7 @@ private struct VideoClickSurface:NSViewRepresentable {
 
 fileprivate struct PlayerOverlay:View {
     @ObservedObject var model:Controls
+    @StateObject private var frames=TimelineFrames()
     @ViewState private var hovered:Double?
     @ViewState private var previewWidth:CGFloat=1
     @AppStorage("captionFont") private var fontName="System"
@@ -737,17 +739,20 @@ fileprivate struct PlayerOverlay:View {
             slider(model.drag ?? model.position,volume:false)
                 .overlay{GeometryReader{geo in
                     Color.clear.contentShape(Rectangle()).allowsHitTesting(false)
-                    if let hovered,let url=URL(string:model.streamURL),model.duration>0 {
-                        FramePreview(url:url,seconds:Int(Double(model.duration)*hovered))
-                            .fixedSize().position(x:min(geo.size.width-80,max(80,geo.size.width*hovered)),y:-72)
+                    if let hovered=model.drag ?? hovered,let url=URL(string:model.streamURL),model.duration>0,!model.hidden {
+                        FramePreview(frames:frames,url:url,seconds:min(model.duration-1,Int(Double(model.duration)*hovered)),duration:model.duration)
+                            .fixedSize().position(x:min(geo.size.width-90,max(90,geo.size.width*hovered)),y:-75)
                             .allowsHitTesting(false)
                     }
                 }.allowsHitTesting(false)}
                 .onContinuousHover{phase in
                     if case .active(let point)=phase {
+                        model.reveal()
+                        model.previewing=true
                         hovered=min(1,max(0,point.x/max(1,previewWidth)))
-                    }else{hovered=nil}
+                    }else{hovered=nil;model.previewing=false}
                 }
+                .onDisappear{model.previewing=false;hovered=nil}
                 .onGeometryChange(for:CGFloat.self){$0.size.width} action:{previewWidth=$0}
             Text(model.duration>0 ? time(model.duration):"--:--:--")
         }.monospacedDigit().font(.system(size:14)).foregroundStyle(.white.opacity(0.86))

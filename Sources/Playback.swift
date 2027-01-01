@@ -132,7 +132,9 @@ final class Playback: NSObject, ObservableObject {
             guard header.contains("\r\n\r\n") else{self.receive(c,input);return}
             let lines=header.components(separatedBy:"\r\n")
             let head=lines[0].hasPrefix("HEAD ")
-            guard lines[0].hasPrefix((head ? "HEAD ":"GET ")+self.route+" HTTP/") else{c.cancel();return}
+            let requestPath=(head ? "HEAD ":"GET ")+self.route
+            let preview=lines[0].hasPrefix(requestPath+"?preview=1 HTTP/")
+            guard preview || lines[0].hasPrefix(requestPath+" HTTP/") else{c.cancel();return}
             var start=0,end=self.size-1
             var status="200 OK",range=""
             if let line=lines.first(where:{$0.lowercased().hasPrefix("range:")}) {
@@ -156,20 +158,22 @@ final class Playback: NSObject, ObservableObject {
             }
             let response="HTTP/1.1 \(status)\r\nAccept-Ranges: bytes\r\n\(range)Content-Type: \(self.mime)\r\nContent-Length: \(end-start+1)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
             c.send(content:Data(response.utf8),completion:.contentProcessed{ [weak self] error in
-                if head || error != nil {c.cancel()} else{self?.pump(c,start,end)}
+                if head || error != nil {c.cancel()} else{self?.pump(c,start,end,preview)}
             })
         }
     }
-    private func pump(_ c:NWConnection,_ offset:Int,_ end:Int){
+    private func pump(_ c:NWConnection,_ offset:Int,_ end:Int,_ preview:Bool){
+        let read=preview ? previewChunk:videoChunk
         guard clients.contains(where:{$0===c}),offset<=end,
-              let data=videoChunk(jobID,file,Int64(offset),Int32(min(262144,end-offset+1))) else {c.cancel();return}
+              let data=read(jobID,file,Int64(offset),Int32(min(262144,end-offset+1))) else {c.cancel();return}
         if data.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.pump(c,offset,end)}
+            if preview {c.cancel();return}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in self?.pump(c,offset,end,preview)}
             return
         }
         lastActivity=Date()
         c.send(content:data,completion:.contentProcessed{[weak self] error in
-            if error != nil {c.cancel()}else{self?.pump(c,offset+data.count,end)}
+            if error != nil {c.cancel()}else{self?.pump(c,offset+data.count,end,preview)}
         })
     }
     static var isolatedApp:URL? {

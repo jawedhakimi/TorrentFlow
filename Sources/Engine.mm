@@ -275,7 +275,7 @@ void shutdownEngine(){jobs.clear();streaming.clear();pendingReview.clear();rejec
 
 // Called on the same main queue as pollTask and forgetTask. An empty
 // buffer means the requested range is still waiting for verified pieces.
-NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
+static NSData *readChunk(NSString *key,int index,int64_t offset,int count,bool preview) {
     try {
         auto h=jobs.at(key.UTF8String);
         auto ti=h.torrent_file();
@@ -291,9 +291,10 @@ NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
         auto present=[&](int n){
             return status.is_seeding || (n<status.pieces.size() && status.pieces[lt::piece_index_t{n}]);
         };
+        if(preview && !present(piece))return nil;
         // Temporary sessions fetch metadata first, then only player ranges
         // plus a small lookahead. Persistent transfers keep normal priorities.
-        if(status.flags & lt::torrent_flags::upload_mode && streaming.count(key.UTF8String)){
+        if(!preview && (status.flags & lt::torrent_flags::upload_mode) && streaming.count(key.UTF8String)){
             std::vector<lt::download_priority_t> priorities(ti->num_pieces(),lt::dont_download);
             int ahead=std::max(2,readAheadBytes/fs.piece_length());
             for(int n=piece;n<=std::min(last,piece+ahead);++n)priorities[n]=lt::default_priority;
@@ -301,7 +302,7 @@ NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
             h.prioritize_pieces(priorities);
             h.unset_flags(lt::torrent_flags::upload_mode);
         }
-        if(streaming.count(key.UTF8String) && (!present(piece) ||
+        if(!preview && streaming.count(key.UTF8String) && (!present(piece) ||
            (piece+1<=last && !present(piece+1)))){
             if(!(status.flags & lt::torrent_flags::upload_mode)){
                 int ahead=std::max(2,readAheadBytes/fs.piece_length());
@@ -334,4 +335,10 @@ NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
         [handle closeFile];
         return bytes;
     } catch(...) {return nil;}
+}
+NSData *videoChunk(NSString *key,int index,int64_t offset,int count) {
+    return readChunk(key,index,offset,count,false);
+}
+NSData *previewChunk(NSString *key,int index,int64_t offset,int count) {
+    return readChunk(key,index,offset,count,true);
 }

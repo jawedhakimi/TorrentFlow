@@ -55,6 +55,16 @@ import VLCKit
         wait(15){lib.snapshots[lib.stream!.id]?.files.count==2}
         print("Same-pack next episode selected")
         wait(15){lib.snapshots[lib.stream!.id]?.complete==true}
+        let previews=TimelineFrames()
+        let url=embedded.engine.media!.url!
+        previews.request(url,seconds:3,duration:22)
+        wait(10){previews.image != nil}
+        let cachedFrame=previews.image
+        previews.leave()
+        precondition(previews.image==nil)
+        previews.request(url,seconds:3,duration:22)
+        precondition(previews.image===cachedFrame && embedded.engine.isPlaying)
+        print("Timeline frame extracted and reused during playback")
         playback.stop()
         lib.stopStream()
         precondition(FileManager.default.fileExists(atPath:cache))
