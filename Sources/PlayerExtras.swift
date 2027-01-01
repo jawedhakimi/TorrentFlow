@@ -21,40 +21,75 @@ enum CaptionStyle {
     static let fonts=["System","Helvetica Neue","Georgia","Menlo"]
     static let colors=["White":Color.white,"Yellow":.yellow,"Mint":.mint,"Black":.black]
 }
-// One decoder request at a time. While it runs, keep only the latest pointer position.
-final class TimelineFrames:NSObject,ObservableObject,VLCMediaThumbnailerDelegate {
+// Keep one spare decoder for pointer movement. Never queue intermediate positions.
+final class TimelineFrames:ObservableObject {
     @Published private(set) var image:NSImage?
+    @Published private(set) var approximate=false
     @Published private(set) var unavailable=false
     private let cache=NSCache<NSNumber,NSImage>()
+    private var decoders=[FrameDecoder]()
     private var requested:Int?
-    private var active:Int?
     private var duration=0
     private var url:URL?
-    private var generator:AVAssetImageGenerator?
-    private var thumbnailer:VLCMediaThumbnailer?
-    private var work:Task<Void,Never>?
 
-    override init(){super.init();cache.countLimit=48}
+    init(){cache.countLimit=96;cache.totalCostLimit=20*1024*1024}
 
     func request(_ stream:URL,seconds:Int,duration:Int){
-        guard duration>0 else{return}
+        guard duration>0 else{leave();return}
         let source=stream.isFileURL ? stream:stream.appending(queryItems:[URLQueryItem(name:"preview",value:"1")])
         if url != source {
-            generator?.cancelAllCGImageGeneration()
-            work?.cancel();thumbnailer?.delegate=nil;thumbnailer=nil
-            active=nil;generator=nil;cache.removeAllObjects();url=source
+            decoders=[FrameDecoder(),FrameDecoder()]
+            cache.removeAllObjects()
+            url=source
         }
         self.duration=duration
         requested=min(duration-1,max(0,seconds))
         unavailable=false
         load()
     }
-    func leave(){requested=nil;image=nil;unavailable=false}
+
+    func leave(){requested=nil;image=nil;approximate=false;unavailable=false}
+
     private func load(){
-        guard let seconds=requested,let url else{return}
-        if let frame=cache.object(forKey:NSNumber(value:seconds)){image=frame;return}
-        image=nil
-        guard active==nil else{return}
+        guard let seconds=requested,let url,!unavailable else{return}
+        // A nearby cached frame can fill the gap while the exact second is decoded.
+        if let exact=cache.object(forKey:NSNumber(value:seconds)){
+            image=exact;approximate=false
+            return
+        }
+        let nearby=[-1,1,-2,2].lazy.compactMap { offset in
+            self.cache.object(forKey:NSNumber(value:seconds+offset))
+        }.first
+        image=nearby
+        approximate=nearby != nil
+        guard !decoders.contains(where:{$0.active==seconds}),
+              let decoder=decoders.first(where:{$0.active==nil}) else{return}
+        decoder.decode(url,seconds,duration,needed:{[weak self] in self?.requested==seconds}){[weak self] frame in
+            guard let self,self.url==url else{return}
+            if let frame {
+                cache.setObject(NSImage(cgImage:frame,size:.zero),forKey:NSNumber(value:seconds),cost:frame.bytesPerRow*frame.height)
+            } else if requested==seconds {
+                image=nil;approximate=false;unavailable=true
+                return
+            }
+            load()
+        }
+    }
+}
+
+private final class FrameDecoder:NSObject,VLCMediaThumbnailerDelegate {
+    private(set) var active:Int?
+    private var duration=0
+    private var generator:AVAssetImageGenerator?
+    private var thumbnailer:VLCMediaThumbnailer?
+    private var work:Task<Void,Never>?
+    private var completion:((CGImage?)->Void)?
+
+    deinit {work?.cancel();generator?.cancelAllCGImageGeneration();thumbnailer?.delegate=nil}
+
+    func decode(_ url:URL,_ seconds:Int,_ duration:Int,needed:@escaping ()->Bool,completion:@escaping (CGImage?)->Void){
+        self.completion=completion
+        self.duration=duration
         active=seconds
         if ["mkv","webm","avi","wmv","flv"].contains(url.pathExtension.lowercased()){
             vlc(url,seconds);return
@@ -72,12 +107,16 @@ final class TimelineFrames:NSObject,ObservableObject,VLCMediaThumbnailerDelegate
             let result=try? await generator.image(at:CMTime(seconds:Double(seconds),preferredTimescale:600))
             guard !Task.isCancelled,let self else{return}
             if let result {finish(result.image)}
-            else if requested==seconds {vlc(url,seconds)}
+            else if needed() {vlc(url,seconds)}
             else {finish(nil)}
         }
     }
     private func vlc(_ url:URL,_ seconds:Int){
-        let t=VLCMediaThumbnailer(media:VLCMedia(url:url),andDelegate:self)
+        let media=VLCMedia(url:url)
+        media.addOption(":no-audio")
+        media.addOption(":no-spu")
+        media.addOption(":network-caching=40")
+        let t=VLCMediaThumbnailer(media:media,andDelegate:self)
         thumbnailer=t
         t.thumbnailWidth=336;t.thumbnailHeight=190
         t.snapshotPosition=max(0.0001,Float(seconds)/Float(duration))
@@ -93,12 +132,10 @@ final class TimelineFrames:NSObject,ObservableObject,VLCMediaThumbnailerDelegate
         }
     }
     private func finish(_ frame:CGImage?){
-        guard let seconds=active else{return}
         active=nil
-        if let frame {cache.setObject(NSImage(cgImage:frame,size:.zero),forKey:NSNumber(value:seconds))}
-        if requested != seconds {load();return}
-        unavailable=frame==nil
-        image=cache.object(forKey:NSNumber(value:seconds))
+        let callback=completion
+        completion=nil
+        callback?(frame)
     }
 }
 
@@ -114,9 +151,10 @@ struct FramePreview:View {
                 else if frames.unavailable {Text("Frame unavailable").font(.caption).foregroundStyle(.secondary)}
                 else {ProgressView().controlSize(.small)}
             }.frame(width:168,height:95)
-            Text(String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)).font(.caption.bold()).monospacedDigit()
+            Text((frames.approximate ? "≈ " : "") + String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)).font(.caption.bold()).monospacedDigit()
         }.padding(6).background(.black.opacity(0.95),in:PixelFrame())
         .onChange(of:seconds,initial:true){_,value in frames.request(url,seconds:value,duration:duration)}
+        .onChange(of:url){_,value in frames.request(value,seconds:seconds,duration:duration)}
         .onDisappear{frames.leave()}
     }
 }
